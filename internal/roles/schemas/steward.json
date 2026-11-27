@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["move", "summary", "commit_message"],
+  "properties": {
+    "move": {"type": "string", "enum": ["fix", "propose", "escalate"]},
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Posted on the change request for humans: what you did or concluded, and why."
+    },
+    "commit_message": {
+      "type": "string",
+      "description": "Subject line, blank line, body. Required for move fix; empty string otherwise."
+    }
+  },
+  "if": {"properties": {"move": {"const": "fix"}}, "required": ["move"]},
+  "then": {"properties": {"commit_message": {"type": "string", "minLength": 1}}}
+}

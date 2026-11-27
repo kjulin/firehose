@@ -1,0 +1,545 @@
+// Command firehose takes a merge request from opened to merged: it classifies
+// risk, reviews, fixes, approves and optionally merges.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/kjulin/firehose/internal/classify"
+	"github.com/kjulin/firehose/internal/config"
+	"github.com/kjulin/firehose/internal/core"
+	"github.com/kjulin/firehose/internal/diff"
+	"github.com/kjulin/firehose/internal/events"
+	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/forge/gitlab"
+	"github.com/kjulin/firehose/internal/runner"
+	"github.com/kjulin/firehose/internal/runner/claudecode"
+	"github.com/kjulin/firehose/internal/secrets"
+	"github.com/kjulin/firehose/internal/workspace"
+)
+
+//go:embed starter.yml
+var starterPolicy []byte
+
+var version = "dev"
+
+// exitError carries a specific process exit code.
+type exitError struct{ code int }
+
+func (e exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
+
+func main() {
+	// Before anything else: make this process unreadable to same-user
+	// processes, since it is about to hold the forge token.
+	hardenErr := secrets.Harden()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	root := &cobra.Command{
+		Use:           "firehose",
+		Short:         "Agentic merge request pipeline: classify, review, fix, approve, merge",
+		Version:       version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	var cfgPath string
+	root.PersistentFlags().StringVar(&cfgPath, "config", "", "operator config file (default $FIREHOSE_CONFIG or ~/.config/firehose/config.yml)")
+	loadOp := func() (*config.Operator, error) {
+		if cfgPath != "" {
+			return config.LoadOperator(cfgPath, true)
+		}
+		return config.LoadOperator(config.DefaultOperatorPath(), false)
+	}
+
+	root.AddCommand(runCmd(loadOp, hardenErr), statusCmd(loadOp), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr))
+
+	err := root.ExecuteContext(ctx)
+	var ee exitError
+	switch {
+	case err == nil:
+	case errors.As(err, &ee):
+		os.Exit(ee.code)
+	default:
+		fmt.Fprintln(os.Stderr, "firehose: "+err.Error())
+		os.Exit(1)
+	}
+}
+
+// session is a connected forge plus what is needed to keep its token safe.
+type session struct {
+	op      *config.Operator
+	forge   forge.Forge
+	ref     forge.ChangeRef
+	host    string
+	token   string
+	source  string
+	baseURL string
+}
+
+func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, error) {
+	op, err := loadOp()
+	if err != nil {
+		return nil, err
+	}
+	if op.Forge.Type != "gitlab" {
+		return nil, fmt.Errorf("forge.type %q is not supported yet (only gitlab)", op.Forge.Type)
+	}
+	base, ref, err := gitlab.ParseURL(mrURL)
+	if err != nil {
+		return nil, err
+	}
+	if op.Forge.URL != "" && strings.TrimRight(op.Forge.URL, "/") != base {
+		return nil, fmt.Errorf("merge request is on %s but the operator config is for %s", base, op.Forge.URL)
+	}
+	u, _ := url.Parse(base)
+	token, source, err := secrets.LoadToken(op.Forge.TokenEnv, op.Forge.TokenCommand, u.Host)
+	if err != nil {
+		return nil, fmt.Errorf("no forge token: set %s, or forge.token_command in the operator config: %w", op.Forge.TokenEnv, err)
+	}
+	return &session{op: op, forge: gitlab.New(base, token, nil), ref: ref, host: u.Hostname(), token: token, source: source, baseURL: base}, nil
+}
+
+func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
+	var verbose, quiet, keep bool
+	var logFormat string
+	cmd := &cobra.Command{
+		Use:   "run <merge request URL>",
+		Short: "Run one iteration on a merge request",
+		Long: `Run one iteration on a merge request: classify and review, wait for CI,
+then let the steward fix, propose approval or escalate.
+
+Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
+20 escalated to a human; 1 error.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			s, err := connect(loadOp, args[0])
+			if err != nil {
+				return err
+			}
+			level := events.Normal
+			if verbose {
+				level = events.Verbose
+			}
+			if quiet {
+				level = events.Result
+			}
+			var sink events.Sink = &events.TextSink{W: os.Stdout}
+			switch logFormat {
+			case "text":
+			case "json":
+				sink = &events.JSONSink{W: os.Stdout}
+			default:
+				return fmt.Errorf("--log-format must be text or json")
+			}
+			ev := events.New(sink, level)
+			if hardenErr != nil {
+				ev.Infof("firehose", "warning: could not protect this process from same-user reads: %v", hardenErr)
+			}
+			ev.Verbosef("firehose", "forge token from %s", s.source)
+
+			driver := claudecode.New(s.op.Claude.Path)
+			driver.StripEnv = tokenEnvNames(s.op)
+			driver.AllowUnixSockets = s.op.Sandbox.AllowUnixSockets
+			driver.StripVals = []string{s.token}
+
+			self, err := s.forge.Self(ctx)
+			if err != nil {
+				return err
+			}
+			if !s.op.ObserveMode() && s.source == "glab" {
+				ev.Infof("firehose", "warning: acting with your personal glab login (%s); approvals need a dedicated bot token", self)
+			}
+			out, err := core.Run(ctx, core.Deps{
+				Forge:       s.forge,
+				Runners:     map[string]runner.Runner{driver.Name(): driver},
+				Workspace:   &workspace.Manager{StateDir: s.op.StateDir},
+				Operator:    s.op,
+				Events:      ev,
+				Scrubber:    secrets.NewScrubber(s.token),
+				CommitName:  "firehose",
+				CommitEmail: fmt.Sprintf("%s@users.noreply.%s", self, s.host),
+				ForgeHost:   s.host,
+				DenyRead:    denyRead(s.op),
+				KeepRun:     keep,
+			}, s.ref)
+			if out.RunDir != "" {
+				fmt.Fprintln(os.Stderr, "run directory kept: "+out.RunDir)
+			}
+			if err != nil {
+				return err
+			}
+			if code := out.ExitCode(); code != 0 {
+				return exitError{code}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "also show agent reasoning")
+	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "print only the result line")
+	cmd.Flags().StringVar(&logFormat, "log-format", "text", "text or json")
+	cmd.Flags().BoolVar(&keep, "keep", false, "keep the run directory (checkout, context files, agent transcripts)")
+	cmd.MarkFlagsMutuallyExclusive("verbose", "quiet")
+	return cmd
+}
+
+// tokenEnvNames are the environment variables never passed to an agent: the
+// forge token, and anything else in this process's environment whose name
+// looks like a credential. The agent CLI's own login variables are kept,
+// because it cannot reach the model without them.
+func tokenEnvNames(op *config.Operator) []string {
+	names := []string{op.Forge.TokenEnv, "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK"}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		up := strings.ToUpper(name)
+		if strings.HasPrefix(up, "ANTHROPIC_") || strings.HasPrefix(up, "CLAUDE_") || strings.HasPrefix(up, "AWS_BEARER_TOKEN_BEDROCK") {
+			continue
+		}
+		for _, word := range []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY"} {
+			if strings.Contains(up, word) {
+				names = append(names, name)
+				break
+			}
+		}
+	}
+	return names
+}
+
+// denyRead lists credential locations the steward's sandbox may not read.
+func denyRead(op *config.Operator) []string {
+	home, _ := os.UserHomeDir()
+	out := []string{filepath.Join(op.StateDir, "mirrors")}
+	for _, p := range []string{".ssh", ".config/glab-cli", ".config/gh", ".config/firehose", ".git-credentials", ".netrc",
+		".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".gnupg", ".npmrc", ".pypirc", ".password-store"} {
+		out = append(out, filepath.Join(home, p))
+	}
+	if p := config.DefaultOperatorPath(); p != "" {
+		out = append(out, p)
+	}
+	return append(out, op.Sandbox.DenyRead...)
+}
+
+func statusCmd(loadOp func() (*config.Operator, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:   "status <merge request URL>",
+		Short: "Show what firehose has recorded on a merge request",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			s, err := connect(loadOp, args[0])
+			if err != nil {
+				return err
+			}
+			st, err := core.ReadStatus(cmd.Context(), s.forge, s.ref)
+			if err != nil {
+				return err
+			}
+			cr := st.Change
+			fmt.Printf("%s!%d  %q  (%s)\n", cr.Ref.Project, cr.Ref.IID, cr.Title, cr.State)
+			fmt.Printf("head     %s\n", cr.HeadSHA)
+			if st.Current == nil {
+				fmt.Println("firehose has not run on this commit")
+			} else {
+				printState(st.Current)
+			}
+			for _, o := range st.Older {
+				fmt.Printf("\nearlier  %s  tier %s  %s\n", o.SHA[:min(8, len(o.SHA))], orDash(o.Tier), orDash(string(o.Result)))
+			}
+			return nil
+		},
+	}
+}
+
+func printState(s *core.State) {
+	res := orDash(string(s.Result))
+	if s.Result == "" {
+		res = "in progress or interrupted"
+	} else if s.Observe {
+		res = "observe only, would be " + res
+	}
+	fmt.Printf("result   %s\n", res)
+	if s.Reason != "" {
+		fmt.Printf("reason   %s\n", s.Reason)
+	}
+	fmt.Printf("tier     %s\n", orDash(s.Tier))
+	for _, r := range s.Rules {
+		fmt.Printf("  rule   %s -> %s  %s\n", r.ID, r.Tier, r.Reason)
+	}
+	if s.Review != nil {
+		fmt.Printf("review   %d findings\n", len(s.Review.Findings))
+	}
+	if s.Steward != nil {
+		fmt.Printf("steward  %s\n", s.Steward.Move)
+	}
+	if s.Approver != nil {
+		fmt.Printf("approver %s\n", s.Approver.Verdict)
+	}
+	if s.CostUSD > 0 {
+		fmt.Printf("spend    $%.2f\n", s.CostUSD)
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// readPolicy loads and fully validates a policy file from disk.
+func readPolicy(path string) (*config.RepoPolicy, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	p, err := config.ParsePolicy(data)
+	if err != nil {
+		return nil, err
+	}
+	return p, classify.Validate(p)
+}
+
+func classifyCmd() *cobra.Command {
+	var base, policyPath, author, target string
+	var labels []string
+	var draft bool
+	cmd := &cobra.Command{
+		Use:   "classify",
+		Short: "Classify the local changes against a base branch (no network, no agent)",
+		Long: `Compute the risk tier of the changes in the current git repository, compared
+with the merge base of --base, and list the rules that fired.
+
+This reads the policy from the working tree so you can try out rule changes.
+A real run always reads the policy from the merge request's target branch.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			p, err := readPolicy(policyPath)
+			if err != nil {
+				return err
+			}
+			mb, err := exec.CommandContext(ctx, "git", "merge-base", base, "HEAD").Output()
+			if err != nil {
+				return fmt.Errorf("git merge-base %s HEAD failed; pass --base", base)
+			}
+			d, err := diff.FromWorkingTree(ctx, ".", strings.TrimSpace(string(mb)))
+			if err != nil {
+				return err
+			}
+			if target == "" {
+				target = strings.TrimPrefix(base, "origin/")
+			}
+			facts := classify.ComputeFacts(d, classify.Meta{Author: author, Labels: labels, TargetBranch: target, Draft: draft}, p)
+			if on, err := classify.Enabled(p, facts); err != nil {
+				return err
+			} else if !on {
+				fmt.Println("enabled_when is false: firehose would skip this merge request")
+			}
+			out, err := classify.Evaluate(p, facts)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("tier: %s   (%d files, +%d -%d)\n", out.Tier, len(d.Files), d.LinesAdded(), d.LinesDeleted())
+			for _, f := range out.Fired {
+				fmt.Printf("  %-28s %-10s %s\n", f.ID, f.Tier, f.Reason)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&base, "base", "origin/main", "branch the changes would merge into")
+	cmd.Flags().StringVar(&policyPath, "policy", config.PolicyFile, "policy file to use")
+	cmd.Flags().StringVar(&author, "author", "", "author username, for rules that use it")
+	cmd.Flags().StringVar(&target, "target-branch", "", "target branch name, for rules that use it (default: from --base)")
+	cmd.Flags().StringSliceVar(&labels, "label", nil, "merge request label, repeatable")
+	cmd.Flags().BoolVar(&draft, "draft", false, "treat as a draft")
+	return cmd
+}
+
+func rulesCmd() *cobra.Command {
+	var policyPath string
+	test := &cobra.Command{
+		Use:   "test [fixture dir]",
+		Short: "Run rule fixtures: a described change in, an expected tier out",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := filepath.Join(".firehose", "fixtures")
+			if len(args) == 1 {
+				dir = args[0]
+			}
+			p, err := readPolicy(policyPath)
+			if err != nil {
+				return err
+			}
+			results, err := classify.RunFixtures(p, dir)
+			if err != nil {
+				return err
+			}
+			failed := 0
+			for _, r := range results {
+				switch {
+				case r.Err != nil:
+					failed++
+					fmt.Printf("FAIL %s: %v\n", r.Name, r.Err)
+				case !r.OK:
+					failed++
+					fmt.Printf("FAIL %s: want tier %s, got %s\n", r.Name, r.Want, r.Got)
+				default:
+					fmt.Printf("ok   %s: %s\n", r.Name, r.Got)
+				}
+			}
+			if len(results) == 0 {
+				return fmt.Errorf("no fixtures in %s", dir)
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d of %d fixtures failed", failed, len(results))
+			}
+			return nil
+		},
+	}
+	test.Flags().StringVar(&policyPath, "policy", config.PolicyFile, "policy file to use")
+	cmd := &cobra.Command{Use: "rules", Short: "Work with classifier rules"}
+	cmd.AddCommand(test)
+	return cmd
+}
+
+func configCmd() *cobra.Command {
+	validate := &cobra.Command{
+		Use:   "validate [policy file]",
+		Short: "Check a policy file: structure, tiers, ceilings and rule expressions",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path := config.PolicyFile
+			if len(args) == 1 {
+				path = args[0]
+			}
+			p, err := readPolicy(path)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s is valid: %d tiers, %d rules, approve up to %s, merge up to %s\n", path, len(p.Tiers), len(p.Classifier.Rules),
+				orDash(p.Agents.Approver.MaxApproveTier), orDash(p.Agents.Approver.MaxMergeTier))
+			return nil
+		},
+	}
+	cmd := &cobra.Command{Use: "config", Short: "Work with the policy file"}
+	cmd.AddCommand(validate)
+	return cmd
+}
+
+func initCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "init",
+		Short: "Write a starter " + config.PolicyFile,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			f, err := os.OpenFile(config.PolicyFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			if _, err = f.Write(starterPolicy); err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s. It takes effect once it is on the target branch.\n", config.PolicyFile)
+			return nil
+		},
+	}
+}
+
+func doctorCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor [merge request URL]",
+		Short: "Check that this machine can run firehose",
+		Long:  "Check git, the agent CLI and its sandbox. With a merge request URL, also check the forge token.",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			bad := 0
+			report := func(ok bool, name, detail string) {
+				mark := "ok  "
+				if !ok {
+					mark = "FAIL"
+					bad++
+				}
+				fmt.Printf("%s %-14s %s\n", mark, name, detail)
+			}
+			op, err := loadOp()
+			if err != nil {
+				return err
+			}
+			report(true, "mode", map[bool]string{true: "observe (nothing is pushed, approved or merged)", false: "live"}[op.ObserveMode()])
+
+			gv, err := exec.CommandContext(ctx, "git", "--version").Output()
+			report(err == nil, "git", strings.TrimSpace(string(gv)))
+
+			if runtime.GOOS == "linux" {
+				report(hardenErr == nil, "process guard", errOr(hardenErr, "this process is not readable by same-user processes"))
+			} else {
+				report(true, "process guard", "not available on "+runtime.GOOS)
+			}
+
+			drv := claudecode.New(op.Claude.Path)
+			drv.AllowUnixSockets = op.Sandbox.AllowUnixSockets
+			h, err := drv.Check(ctx)
+			if err != nil {
+				report(false, "claude", err.Error())
+			} else {
+				report(true, "claude", h.Version+", project config isolation: "+h.Mode)
+				report(h.SandboxOK, "sandbox", h.SandboxDetail)
+			}
+
+			if len(args) == 1 {
+				s, err := connect(loadOp, args[0])
+				if err != nil {
+					report(false, "forge token", err.Error())
+				} else if self, err := s.forge.Self(ctx); err != nil {
+					report(false, "forge token", err.Error())
+				} else {
+					report(true, "forge token", fmt.Sprintf("from %s, acts as %s on %s", s.source, self, s.host))
+					perm, err := s.forge.PermissionOf(ctx, s.ref.Project, self)
+					need := forge.PermRead
+					if !op.ObserveMode() {
+						need = forge.PermWrite
+					}
+					report(err == nil && perm >= need, "forge access", fmt.Sprintf("%s on %s", permName(perm), s.ref.Project))
+				}
+			}
+			if bad > 0 {
+				return fmt.Errorf("%d check(s) failed", bad)
+			}
+			return nil
+		},
+	}
+}
+
+func errOr(err error, ok string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return ok
+}
+
+func permName(p forge.Permission) string {
+	switch p {
+	case forge.PermMaintain:
+		return "maintain access"
+	case forge.PermWrite:
+		return "write access"
+	case forge.PermRead:
+		return "read access"
+	}
+	return "no access"
+}

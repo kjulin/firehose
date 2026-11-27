@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tier", "reasons"],
+  "properties": {
+    "tier": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The tier you believe is right: the rules' tier, or a higher one."
+    },
+    "reasons": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {"type": "string", "minLength": 1},
+      "description": "Concrete reasons for a higher tier, each citing a file or hunk. Empty when the rules' tier is adequate."
+    }
+  }
+}

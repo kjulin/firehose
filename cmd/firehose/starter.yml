@@ -1,0 +1,57 @@
+# Firehose policy. Read from the TARGET branch of a merge request, never from
+# the merge request itself, so an author cannot change the rules they are
+# judged by. Check it with: firehose config validate
+#
+# Firehose only acts on merge requests where this is true. Remove the line to
+# act on every merge request.
+enabled_when: 'labels.exists(l, l == "firehose")'
+
+tiers: [low, medium, high, critical]
+
+classifier:
+  # Paths that count as database migrations (diff.migrations_changed).
+  migrations: ['migrations/**', 'db/migrate/**']
+  # Every rule is evaluated; the highest tier that fires wins. If no rule
+  # fires, the merge request gets the top tier. Changes to this file,
+  # .firehose/ and CI definitions are always top tier.
+  rules:
+    - id: migration
+      tier: high
+      when: 'diff.migrations_changed'
+      reason: "Database migration"
+    - id: large-diff
+      tier: high
+      when: 'diff.lines_changed > 500'
+      reason: "More than 500 changed lines"
+    - id: dependency-change
+      tier: medium
+      when: 'diff.dependencies_changed'
+      reason: "Dependency manifest or lockfile changed"
+    - id: default
+      tier: low
+      when: 'true'
+  # Let an agent raise (never lower) the tier.
+  agent_pass: true
+
+agents:
+  default:
+    runner: claude-code
+  steward:
+    max_edit_rounds: 3
+    paths:
+      # allow: ['src/**', 'tests/**']   # omit to allow everything not denied
+      deny: ['migrations/**', 'db/migrate/**']
+  approver:
+    max_approve_tier: low      # highest tier firehose may approve
+    max_merge_tier: ""         # highest tier firehose may also merge; "" = never
+    require:
+      ci_green: true
+
+ci_timeout: 60m
+
+budget:
+  per_call_usd: 5
+  per_mr_usd: 25
+
+escalation:
+  mention: [author]

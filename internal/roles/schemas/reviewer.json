@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Two to five sentences: what the change does and your overall assessment."
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "severity", "title", "body"],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Path relative to the repository root, without the repo/ prefix."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Line number in the new version of the file, on a line the diff adds or changes."
+          },
+          "severity": {"type": "string", "enum": ["critical", "major", "minor", "nit"]},
+          "title": {"type": "string", "minLength": 1, "description": "One line naming the defect."},
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What is wrong, how it fails, and a suggested fix."
+          }
+        }
+      }
+    }
+  }
+}
