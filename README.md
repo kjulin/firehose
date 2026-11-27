@@ -73,6 +73,8 @@ firehose doctor
    firehose run https://gitlab.example.com/group/project/-/merge_requests/42
    ```
 
+To try firehose on a repository that has no policy yet, pass your own file: `firehose run --policy ./my-policy.yml <MR URL>`. It is used instead of the target branch's policy, and prompt overrides are read relative to it.
+
 Firehose starts in **observe mode**: it posts its classification, review and verdicts, but never pushes, approves or merges. Switch that off in the operator config once you trust it.
 
 ## Commands

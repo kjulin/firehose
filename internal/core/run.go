@@ -75,6 +75,12 @@ type Deps struct {
 	Events    *events.Emitter
 	Scrubber  *secrets.Scrubber // values that must never leave through a comment or a push
 
+	// LocalPolicy, when set, is used instead of .firehose.yml on the target
+	// branch. It is the operator's own file, so it is as trusted as the
+	// operator config. Prompt overrides are then read relative to its directory.
+	LocalPolicy     []byte
+	LocalPolicyPath string
+
 	CommitName   string
 	CommitEmail  string
 	ForgeHost    string        // never allowed on the steward's network allowlist
@@ -178,19 +184,23 @@ func (it *iteration) iterate() (Outcome, error) {
 
 	// Policy comes from the target branch, never from the MR.
 	target := "refs/heads/" + cr.TargetBranch
-	raw, err := it.repo.ReadFile(ctx, target, config.PolicyFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return it.skip(out, fmt.Sprintf("no %s on %s", config.PolicyFile, cr.TargetBranch))
-	} else if err != nil {
-		return out, err
+	raw, source := it.LocalPolicy, it.LocalPolicyPath+" (local file, used instead of the target branch)"
+	if raw == nil {
+		source = fmt.Sprintf("%s from %s", config.PolicyFile, cr.TargetBranch)
+		raw, err = it.repo.ReadFile(ctx, target, config.PolicyFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			return it.skip(out, fmt.Sprintf("no %s on %s (use --policy to run with a local policy file)", config.PolicyFile, cr.TargetBranch))
+		} else if err != nil {
+			return out, err
+		}
 	}
 	if it.policy, err = config.ParsePolicy(raw); err != nil {
 		return out, err
 	}
 	if err = classify.Validate(it.policy); err != nil {
-		return out, fmt.Errorf("%s on %s: %w", config.PolicyFile, cr.TargetBranch, err)
+		return out, fmt.Errorf("policy: %w", err)
 	}
-	ev.Infof("config", "%s from %s", config.PolicyFile, cr.TargetBranch)
+	ev.Infof("config", "%s", source)
 	if it.observe {
 		ev.Infof("config", "observe mode: nothing will be pushed, approved or merged")
 	}
@@ -799,9 +809,15 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 	}
 	prompt := roles.Prompt(role)
 	if spec.Prompt != "" {
-		b, err := it.repo.ReadFile(ctx, "refs/heads/"+it.cr.TargetBranch, spec.Prompt)
+		var b []byte
+		var err error
+		if it.LocalPolicy != nil {
+			b, err = os.ReadFile(filepath.Join(filepath.Dir(it.LocalPolicyPath), spec.Prompt))
+		} else {
+			b, err = it.repo.ReadFile(ctx, "refs/heads/"+it.cr.TargetBranch, spec.Prompt)
+		}
 		if err != nil {
-			return "", fmt.Errorf("agents.%s.prompt %s on %s: %w", role, spec.Prompt, it.cr.TargetBranch, err)
+			return "", fmt.Errorf("agents.%s.prompt %s: %w", role, spec.Prompt, err)
 		}
 		prompt = string(b)
 	}

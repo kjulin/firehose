@@ -115,7 +115,7 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 
 func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
 	var verbose, quiet, keep bool
-	var logFormat string
+	var logFormat, policyPath string
 	cmd := &cobra.Command{
 		Use:   "run <merge request URL>",
 		Short: "Run one iteration on a merge request",
@@ -147,6 +147,15 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 				return fmt.Errorf("--log-format must be text or json")
 			}
 			ev := events.New(sink, level)
+			var localPolicy []byte
+			if policyPath != "" {
+				if policyPath, err = filepath.Abs(policyPath); err != nil {
+					return err
+				}
+				if localPolicy, err = os.ReadFile(policyPath); err != nil {
+					return err
+				}
+			}
 			if hardenErr != nil {
 				ev.Infof("firehose", "warning: could not protect this process from same-user reads: %v", hardenErr)
 			}
@@ -176,6 +185,9 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 				ForgeHost:   s.host,
 				DenyRead:    denyRead(s.op),
 				KeepRun:     keep,
+
+				LocalPolicy:     localPolicy,
+				LocalPolicyPath: policyPath,
 			}, s.ref)
 			if out.RunDir != "" {
 				fmt.Fprintln(os.Stderr, "run directory kept: "+out.RunDir)
@@ -192,6 +204,7 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "also show agent reasoning")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "print only the result line")
 	cmd.Flags().StringVar(&logFormat, "log-format", "text", "text or json")
+	cmd.Flags().StringVar(&policyPath, "policy", "", "use this local policy file instead of .firehose.yml on the target branch")
 	cmd.Flags().BoolVar(&keep, "keep", false, "keep the run directory (checkout, context files, agent transcripts)")
 	cmd.MarkFlagsMutuallyExclusive("verbose", "quiet")
 	return cmd

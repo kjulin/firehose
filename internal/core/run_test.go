@@ -626,3 +626,18 @@ func TestMarkerRoundTrip(t *testing.T) {
 		t.Fatal("accepted a marker whose key and payload disagree")
 	}
 }
+
+func TestLocalPolicyReplacesTargetBranch(t *testing.T) {
+	e := newEnv(t, nil)
+	git(t, e.seed, "checkout", "main")
+	git(t, e.seed, "rm", "-q", ".firehose.yml")
+	git(t, e.seed, "commit", "-m", "drop policy")
+	git(t, e.seed, "push", e.remote, "main")
+	// Stricter than testPolicy: nothing may be approved.
+	e.deps.LocalPolicy = []byte("classifier: {rules: [{id: default, tier: low, when: 'true'}]}\n")
+	e.deps.LocalPolicyPath = "/etc/firehose/policy.yml"
+	out := e.mustRun(Escalated)
+	if len(e.forge.Approved) != 0 || !strings.Contains(out.Reason, "needs a human approval") {
+		t.Fatalf("approved %v, reason %q", e.forge.Approved, out.Reason)
+	}
+}
