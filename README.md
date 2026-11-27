@@ -48,6 +48,14 @@ firehose doctor
 
 ## Quick start
 
+The quickest way to configure firehose is to let Claude Code do it with you. Install the setup skill, then ask Claude Code to "set up firehose for this repository":
+
+```
+firehose skill install
+```
+
+It reads the repository, proposes rules, tests them and walks you through a dry run. To do it by hand:
+
 1. In your repository, write a starter policy and adjust it:
 
    ```
@@ -94,6 +102,7 @@ Logs are never deleted automatically, and the steward's sandbox cannot read them
 | `firehose rules test [dir]` | Run rule fixtures from `.firehose/fixtures`. |
 | `firehose config validate [file]` | Check a policy file, including every rule expression. |
 | `firehose init` | Write a starter `.firehose.yml`. |
+| `firehose skill install` | Install a Claude Code skill that helps configure firehose. `--project` installs it into the repository instead of your user directory. |
 | `firehose doctor [MR URL]` | Check git, Claude Code, the sandbox and, with a URL, the forge token. |
 
 ## Policy: `.firehose.yml`

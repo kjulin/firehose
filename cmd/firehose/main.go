@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -31,6 +32,11 @@ import (
 	"github.com/kjulin/firehose/internal/secrets"
 	"github.com/kjulin/firehose/internal/workspace"
 )
+
+//go:embed skill/SKILL.md
+var setupSkill []byte
+
+const skillName = "firehose-setup"
 
 //go:embed starter.yml
 var starterPolicy []byte
@@ -66,7 +72,7 @@ func main() {
 		return config.LoadOperator(config.DefaultOperatorPath(), false)
 	}
 
-	root.AddCommand(runCmd(loadOp, hardenErr), statusCmd(loadOp), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr))
+	root.AddCommand(runCmd(loadOp, hardenErr), statusCmd(loadOp), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr), skillCmd())
 
 	err := root.ExecuteContext(ctx)
 	var ee exitError
@@ -494,6 +500,64 @@ func initCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func skillCmd() *cobra.Command {
+	var project bool
+	install := &cobra.Command{
+		Use:   "install",
+		Short: "Install the " + skillName + " skill for Claude Code",
+		Long: `Install a Claude Code skill that helps configure firehose: writing and
+testing the policy, the operator config, and a first dry run.
+
+By default the skill is installed for your user (~/.claude/skills). With
+--project it goes into .claude/skills of the current directory, to be
+committed and shared with the repository. Installing again updates it.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			base := ".claude"
+			if !project {
+				if base = os.Getenv("CLAUDE_CONFIG_DIR"); base == "" {
+					home, err := os.UserHomeDir()
+					if err != nil {
+						return err
+					}
+					base = filepath.Join(home, ".claude")
+				}
+			}
+			dir := filepath.Join(base, "skills", skillName)
+			path := filepath.Join(dir, "SKILL.md")
+			verb := "installed"
+			if old, err := os.ReadFile(path); err == nil {
+				if bytes.Equal(old, setupSkill) {
+					fmt.Printf("%s is already up to date\n", path)
+					return nil
+				}
+				verb = "updated"
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, setupSkill, 0o644); err != nil {
+				return err
+			}
+			fmt.Printf("%s %s\nIn Claude Code, ask to \"set up firehose for this repository\" or type /%s.\n", verb, path, skillName)
+			return nil
+		},
+	}
+	install.Flags().BoolVar(&project, "project", false, "install into ./.claude/skills instead of your user directory")
+	show := &cobra.Command{
+		Use:   "show",
+		Short: "Print the skill",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, err := os.Stdout.Write(setupSkill)
+			return err
+		},
+	}
+	cmd := &cobra.Command{Use: "skill", Short: "Install the Claude Code skill that helps configure firehose"}
+	cmd.AddCommand(install, show)
+	return cmd
 }
 
 func doctorCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
