@@ -9,20 +9,16 @@ Coding agents are good at the middle of a review: reading a diff, finding proble
 Firehose therefore puts a deterministic guard at each end and lets agents work only between them.
 
 ```mermaid
-flowchart TD
+flowchart LR
     C([Commit]) --> CR
 
     subgraph CL ["Classifier"]
-        direction LR
         CR["Rules<br/>set the risk tier"] --> CA["Agent<br/>may raise it"]
     end
 
-    CL --> R["Reviewer<br/>agent"]
-    R --> S["Steward<br/>agent"]
-    S --> AR
+    CA --> R["Reviewer<br/>agent"] --> S["Steward<br/>agent"] --> AR
 
     subgraph AP ["Approver"]
-        direction LR
         AR["Rules<br/>is approval allowed"] --> AA["Agent<br/>may still say no"]
     end
 ```
