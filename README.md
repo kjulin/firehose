@@ -17,8 +17,6 @@ flowchart LR
     end
 ```
 
-Status: first version. GitLab and Claude Code only.
-
 ## How it works
 
 `firehose run <merge request URL>` performs one iteration on the current head commit:
@@ -38,25 +36,6 @@ The iteration ends in one of these results:
 | `ESCALATED` | A human is needed; the reason is on the merge request. | 20 |
 | `SKIPPED` | Firehose does not apply to this merge request. | 0 |
 
-Progress is printed one line per event, so the output doubles as a log:
-
-```
-12:04:01 firehose  group/service-a!482 @ 3f9c2ab1  "Add retry to invoice sync"
-12:04:01 config    .firehose.yml from main
-12:04:02 classify  rules: dependency-change (medium), default (low)
-12:04:02 classify  tier medium
-12:04:09 review    reviewer started (claude-code)
-12:04:31 review    reading repo/internal/sync/retry.go
-12:05:12 review    3 findings (1 major, 2 minor) posted
-12:05:12 ci        pipeline 9917 running, waiting
-12:09:40 ci        pipeline 9917 failed: unit-tests
-12:09:40 steward   started (0 of 3 fix rounds used)
-12:10:02 steward   $ go test ./internal/sync/...
-12:11:18 steward   move: fix, 2 files changed
-12:11:18 gate      paths allowed, fix round 1 of 3
-12:11:20 push      a71e0d4c pushed to retry-invoice-sync
-12:11:20 result    PUSHED  run again for a71e0d4c
-```
 
 ## Install
 
