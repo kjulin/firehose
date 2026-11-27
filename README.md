@@ -12,16 +12,16 @@ Firehose therefore puts a deterministic guard at each end and lets agents work o
 flowchart LR
     MR([Merge request]) --> C
 
-    subgraph IN [Guard in: plain code]
+    subgraph IN ["Guard in: plain code"]
         C["Classify risk<br/>rules give a tier"]
     end
 
-    subgraph MID [Agents]
+    subgraph MID ["Agents"]
         R[Review] --> S["Steward<br/>fix, propose or escalate"]
         A["Approver<br/>independent judgement"]
     end
 
-    subgraph OUT [Guard out: plain code]
+    subgraph OUT ["Guard out: plain code"]
         G{"Gate<br/>tier allows it, CI green,<br/>no open threads,<br/>same commit"}
         M([Approve and merge])
     end
