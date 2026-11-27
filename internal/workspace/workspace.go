@@ -231,7 +231,9 @@ func (r *Repo) NewRun(ctx context.Context, sha string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.MkdirTemp(r.runs, r.name+"-")
+	// The run directory goes into sandbox rules, where "!" and friends are
+	// pattern characters, so its name is plainer than the mirror's.
+	root, err := os.MkdirTemp(r.runs, strings.NewReplacer("!", "_", "%", "_").Replace(r.name)+"-")
 	if err != nil {
 		return nil, err
 	}

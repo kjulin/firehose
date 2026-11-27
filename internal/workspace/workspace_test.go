@@ -84,6 +84,10 @@ func (f *fixture) run(r *Repo, sha string) *Run {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() { w.Close(false) })
+	// Run paths go into the steward's sandbox rules, which reject these.
+	if name := filepath.Base(w.Root); strings.ContainsAny(name, "*?[]{}()!%") {
+		f.t.Fatalf("run directory %q contains pattern characters", name)
+	}
 	return w
 }
 

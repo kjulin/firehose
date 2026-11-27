@@ -2,9 +2,55 @@
 
 Firehose takes a merge request from opened to merged without a human, for the changes where that is safe. It classifies risk, reviews, fixes, approves and optionally merges.
 
-Coding agents do the fallible work in the middle. Plain code owns the two decisions with real blast radius: how risky a change is, and whether it may be approved or merged.
+## The idea: agents in the middle, plain code at both ends
 
-Status: first version. GitLab and Claude Code only. Not yet run end to end against a real GitLab project.
+Coding agents are good at the middle of a review: reading a diff, finding problems, fixing them. They are a poor place to put the two decisions that carry real risk: *how dangerous is this change* and *may it be merged*. An agent can be wrong, and it can be talked into things by the very merge request it is reading.
+
+Firehose therefore puts a deterministic guard at each end and lets agents work only between them.
+
+```mermaid
+flowchart LR
+    MR([Merge request]) --> C
+
+    subgraph IN [Guard in: plain code]
+        C["Classify risk<br/>rules give a tier"]
+    end
+
+    subgraph MID [Agents]
+        R[Review] --> S["Steward<br/>fix, propose or escalate"]
+        A["Approver<br/>independent judgement"]
+    end
+
+    subgraph OUT [Guard out: plain code]
+        G{"Gate<br/>tier allows it, CI green,<br/>no open threads,<br/>same commit"}
+        M([Approve and merge])
+    end
+
+    C --> R
+    S -- propose --> G
+    G -- pass --> A
+    A -- approve --> M
+    S -- fix --> P[Push a commit]
+    P -. new commit, start over .-> C
+    S -. escalate .-> H([Human])
+    G -. fail .-> H
+    A -. reject .-> H
+```
+
+**Guard in.** Rules you write map facts about the diff (paths touched, size, dependencies, migrations) to a risk tier. The same diff always gets the same tier. An agent may look at the change and raise the tier, but never lower it.
+
+**The middle.** A reviewer posts findings. A steward with a sandboxed shell reads them together with the CI result and picks one move: fix, propose approval, or hand over to a human. An independent approver judges a proposal.
+
+**Guard out.** The tier decides what is allowed at all: up to which tier firehose may approve, and up to which it may also merge. Before the approver is even asked, code checks that the tier permits it, CI is green, no human thread is open and the commit is still the one that was reviewed. The approval itself is sent by firehose, pinned to that commit.
+
+What this buys:
+
+- **Agents can only make things safer.** They can raise the tier, reject, or escalate. No agent output can lower a tier, skip the gate or grant an approval the policy does not allow.
+- **The rules cannot be edited by the change they judge.** The policy is read from the target branch, and a merge request that touches it is always top tier.
+- **Agents never hold the keys.** Only firehose has the forge token; it posts, pushes, approves and merges. Agents return a structured result and nothing else.
+- **A mistake in the middle is bounded.** The worst a confused or manipulated agent can do is cause an unnecessary escalation, or approve a change the policy already classed as low risk.
+
+Status: first version. GitLab and Claude Code only.
 
 ## How it works
 
