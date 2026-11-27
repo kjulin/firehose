@@ -81,6 +81,12 @@ type Deps struct {
 	LocalPolicy     []byte
 	LocalPolicyPath string
 
+	// DryRun makes the run invisible to everyone else: nothing is written to
+	// the forge (no comments, findings, approvals, merges or pushes) and no
+	// hook runs. What would have been posted is printed instead. Because no
+	// state is recorded on the merge request, every dry run starts from scratch.
+	DryRun bool
+
 	CommitName   string
 	CommitEmail  string
 	ForgeHost    string        // never allowed on the steward's network allowlist
@@ -89,25 +95,27 @@ type Deps struct {
 	NoneGrace    time.Duration // how long to wait for a pipeline to appear; default 30s
 	AgentTimeout time.Duration // per agent call; default 30m
 	KeepRun      bool          // keep the run directory even on success
+	LogDir       string        // where agent transcripts go; the run directory's logs/ when empty
 }
 
 type iteration struct {
 	Deps
-	ctx     context.Context
-	ref     forge.ChangeRef
-	cr      forge.ChangeRequest
-	self    string
-	policy  *config.RepoPolicy
-	repo    *workspace.Repo
-	run     *workspace.Run
-	remote  forge.GitRemote
-	base    string
-	st      *State
-	prior   float64 // spend recorded on other SHAs of this MR
-	over    Overrides
-	observe bool
-	started time.Time
-	files   map[string]string // context files; the copy on disk is rebuilt from this before every agent
+	agentRuns int // agent calls so far, for transcript names
+	ctx       context.Context
+	ref       forge.ChangeRef
+	cr        forge.ChangeRequest
+	self      string
+	policy    *config.RepoPolicy
+	repo      *workspace.Repo
+	run       *workspace.Run
+	remote    forge.GitRemote
+	base      string
+	st        *State
+	prior     float64 // spend recorded on other SHAs of this MR
+	over      Overrides
+	observe   bool
+	started   time.Time
+	files     map[string]string // context files; the copy on disk is rebuilt from this before every agent
 }
 
 // Run performs one iteration for the current head of the change request.
@@ -122,7 +130,10 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 		d.Scrubber = secrets.NewScrubber()
 	}
 	d.Forge = scrubbingForge{d.Forge, d.Scrubber}
-	it := &iteration{Deps: d, ctx: ctx, ref: ref, observe: d.Operator.ObserveMode(), started: time.Now()}
+	if d.DryRun {
+		d.Forge = readOnlyForge{d.Forge}
+	}
+	it := &iteration{Deps: d, ctx: ctx, ref: ref, observe: d.DryRun || d.Operator.ObserveMode(), started: time.Now()}
 
 	unlock, err := d.Workspace.LockMR(ref.Project, ref.IID)
 	if err != nil {
@@ -143,8 +154,12 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 	}
 	out.Observe = it.observe && out.Result != Skipped && out.Result != Escalated
 	msg := string(out.Result)
-	if out.Observe {
+	if out.Observe && d.DryRun {
+		msg = "DRY RUN  would be " + msg
+	} else if out.Observe {
 		msg = "OBSERVE  would be " + msg
+	} else if d.DryRun {
+		msg = "DRY RUN  " + msg
 	}
 	if out.Reason != "" {
 		msg += "  " + out.Reason
@@ -201,7 +216,9 @@ func (it *iteration) iterate() (Outcome, error) {
 		return out, fmt.Errorf("policy: %w", err)
 	}
 	ev.Infof("config", "%s", source)
-	if it.observe {
+	if it.DryRun {
+		ev.Infof("config", "dry run: nothing is written to the merge request")
+	} else if it.observe {
 		ev.Infof("config", "observe mode: nothing will be pushed, approved or merged")
 	}
 
@@ -323,7 +340,14 @@ func (it *iteration) iterate() (Outcome, error) {
 		if err = it.postFindings(comments); err != nil {
 			return out, err
 		}
-		ev.Infof("review", "%s posted", countBySeverity(rres.Findings))
+		if it.DryRun {
+			ev.Infof("review", "%s", countBySeverity(rres.Findings))
+		} else {
+			ev.Infof("review", "%s posted", countBySeverity(rres.Findings))
+		}
+		if rres.Summary != "" {
+			ev.Infof("review", "%s", strings.TrimSpace(rres.Summary))
+		}
 		if err = it.save(); err != nil {
 			return out, err
 		}
@@ -382,6 +406,12 @@ func (it *iteration) iterate() (Outcome, error) {
 			return out, err
 		}
 		ev.Infof("steward", "move: %s%s", sres.Move, filesNote(changed))
+		if sres.Summary != "" {
+			ev.Infof("steward", "%s", strings.TrimSpace(sres.Summary))
+		}
+		if it.DryRun && len(changed) > 0 {
+			ev.Infof("steward", "changed: %s", strings.Join(changed, ", "))
+		}
 
 		switch sres.Move {
 		case "fix":
@@ -776,6 +806,12 @@ func (it *iteration) postFindings(comments []forge.Comment) error {
 		}
 	}
 	fs := sortedFindings(it.st.Review.Findings)
+	if it.DryRun {
+		for _, f := range fs {
+			it.Events.Infof("review", "%s  %s:%d  %s\n%s", f.Severity, f.File, f.Line, oneLine(f.Title), strings.TrimSpace(f.Body))
+		}
+		return nil
+	}
 	if len(fs) > maxDiscussionFindings {
 		fs = fs[:maxDiscussionFindings]
 	}
@@ -829,8 +865,14 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 	t := runner.Task{
 		Role: role, Prompt: prompt, Dir: it.run.Root, Access: runner.ReadOnly, Schema: schema,
 		Model: spec.Model, Effort: spec.Effort, Budget: it.policy.Budget.PerCallUSD,
-		Timeout: it.AgentTimeout, LogPath: filepath.Join(it.run.Root, "logs", fmt.Sprintf("%s-%d.jsonl", role, time.Now().UnixNano())),
+		Timeout: it.AgentTimeout,
 	}
+	logDir := it.LogDir
+	if logDir == "" {
+		logDir = filepath.Join(it.run.Root, "logs")
+	}
+	it.agentRuns++
+	t.LogPath = filepath.Join(logDir, fmt.Sprintf("%02d-%s.jsonl", it.agentRuns, role))
 	if role == runner.RoleSteward {
 		t.Access = runner.SandboxedFull
 		t.Sandbox = runner.SandboxPolicy{

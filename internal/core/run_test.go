@@ -641,3 +641,35 @@ func TestLocalPolicyReplacesTargetBranch(t *testing.T) {
 		t.Fatalf("approved %v, reason %q", e.forge.Approved, out.Reason)
 	}
 }
+
+func TestDryRunWritesNothing(t *testing.T) {
+	for name, steward := range map[string]fakerunner.Response{
+		"propose":  {Output: map[string]any{"move": "propose", "summary": "ready", "commit_message": ""}},
+		"fix":      fixResponse(t, "src/a.txt", "fixed\n"),
+		"escalate": {Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.deps.DryRun = true // even with observe mode off
+			e.forge.AddComment("bob", "an existing comment")
+			e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"summary": "one issue", "findings": []any{
+				map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong thing", "body": "It is wrong."},
+			}}}}
+			e.steward(steward)
+			out, err := e.run()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(e.forge.Comments) != 1 || len(e.forge.Findings) != 0 || len(e.forge.Approved) != 0 || len(e.forge.Merged) != 0 {
+				t.Fatalf("dry run wrote to the forge: %d comments, %d findings, approved %v", len(e.forge.Comments), len(e.forge.Findings), e.forge.Approved)
+			}
+			if got := git(t, e.remote, "rev-parse", "refs/heads/feature"); got != e.head {
+				t.Fatal("dry run pushed")
+			}
+			lines := strings.Join(e.log.Lines(), "\n")
+			if !strings.Contains(lines, "Wrong thing") || !strings.Contains(lines, "DRY RUN") {
+				t.Fatalf("findings or result not shown locally (%+v):\n%s", out, lines)
+			}
+		})
+	}
+}

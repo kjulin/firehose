@@ -68,15 +68,43 @@ func (e *Emitter) Result(msg string, data map[string]any) {
 
 // TextSink prints "15:04:05 step      message".
 type TextSink struct {
-	mu sync.Mutex
-	W  io.Writer
+	mu     sync.Mutex
+	W      io.Writer
+	Layout string // time layout; "15:04:05" when empty
 }
 
 func (s *TextSink) Emit(ev Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	msg := strings.ReplaceAll(strings.TrimRight(ev.Msg, "\n"), "\n", "\n                   ")
-	fmt.Fprintf(s.W, "%s %-9s %s\n", ev.Time.Format("15:04:05"), ev.Step, msg)
+	layout := s.Layout
+	if layout == "" {
+		layout = "15:04:05"
+	}
+	ts := ev.Time.Format(layout)
+	indent := strings.Repeat(" ", len(ts)+11)
+	msg := strings.ReplaceAll(strings.TrimRight(ev.Msg, "\n"), "\n", "\n"+indent)
+	fmt.Fprintf(s.W, "%s %-9s %s\n", ts, ev.Step, msg)
+}
+
+// Leveled passes on only events up to Max.
+type Leveled struct {
+	Sink Sink
+	Max  Level
+}
+
+func (l Leveled) Emit(ev Event) {
+	if ev.Level <= l.Max {
+		l.Sink.Emit(ev)
+	}
+}
+
+// Multi sends every event to each sink.
+type Multi []Sink
+
+func (m Multi) Emit(ev Event) {
+	for _, s := range m {
+		s.Emit(ev)
+	}
 }
 
 // JSONSink prints one JSON object per line.

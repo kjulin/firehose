@@ -105,6 +105,16 @@ func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activ
 	cmd.WaitDelay = killGrace
 	stderr := &tail{max: 4 << 10}
 	cmd.Stderr = stderr
+	if t.LogPath != "" {
+		// Next to the transcript: the exact command line (it holds no
+		// secrets; the prompt goes over stdin) and everything on stderr.
+		stem := strings.TrimSuffix(t.LogPath, ".jsonl")
+		os.WriteFile(stem+".cmd", []byte(strings.Join(argv, "\n")+"\n"), 0o600)
+		if f, err := os.OpenFile(stem+".stderr", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+			defer f.Close()
+			cmd.Stderr = io.MultiWriter(stderr, f)
+		}
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return runner.Result{}, fmt.Errorf("claude-code: %w", err)

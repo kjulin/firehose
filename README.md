@@ -75,7 +75,22 @@ firehose doctor
 
 To try firehose on a repository that has no policy yet, pass your own file: `firehose run --policy ./my-policy.yml <MR URL>`. It is used instead of the target branch's policy, and prompt overrides are read relative to it.
 
+To see what firehose would do without anyone else noticing, add `--dry-run`: nothing is written to the merge request, and the findings and verdicts are printed in the terminal instead. A dry run records no state, so each one starts from scratch.
+
 Firehose starts in **observe mode**: it posts its classification, review and verdicts, but never pushes, approves or merges. Switch that off in the operator config once you trust it.
+
+## Logs
+
+Every run keeps its logs in `~/.local/state/firehose/logs/<project>_<MR number>/<start time>/` (under `state_dir` if you set one). The path is printed at the start of the run.
+
+| File | Content |
+|---|---|
+| `run.log` | Every event of the run, always at `-v` detail, whatever the terminal showed. Errors too. |
+| `01-classifier.jsonl`, `02-reviewer.jsonl`, ... | The full Claude Code transcript of each agent call, in order. |
+| `*.cmd` | The exact Claude Code command line of that call, including sandbox settings. |
+| `*.stderr` | What Claude Code wrote to stderr. |
+
+Logs are never deleted automatically, and the steward's sandbox cannot read them.
 
 ## Commands
 

@@ -33,6 +33,27 @@ func (s scrubbingForge) PostFinding(ctx context.Context, ref forge.ChangeRef, sh
 	return s.Forge.PostFinding(ctx, ref, sha, f, body)
 }
 
+// readOnlyForge is the forge of a dry run: reads pass through, writes do
+// nothing. Approve and Merge are errors, because a dry run must never reach
+// them.
+type readOnlyForge struct{ forge.Forge }
+
+func (readOnlyForge) UpsertComment(context.Context, forge.ChangeRef, string, string) error {
+	return nil
+}
+
+func (readOnlyForge) PostFinding(context.Context, forge.ChangeRef, string, forge.Finding, string) error {
+	return nil
+}
+
+func (readOnlyForge) Approve(context.Context, forge.ChangeRef, string) error {
+	return fmt.Errorf("dry run: refusing to approve")
+}
+
+func (readOnlyForge) Merge(context.Context, forge.ChangeRef, string) error {
+	return fmt.Errorf("dry run: refusing to merge")
+}
+
 // validate checks an agent result against the schema the task was given.
 func validate(schema, raw json.RawMessage) error {
 	if len(raw) == 0 {

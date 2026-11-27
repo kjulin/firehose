@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -114,7 +115,7 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 }
 
 func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
-	var verbose, quiet, keep bool
+	var verbose, quiet, keep, dryRun bool
 	var logFormat, policyPath string
 	cmd := &cobra.Command{
 		Use:   "run <merge request URL>",
@@ -125,7 +126,7 @@ then let the steward fix, propose approval or escalate.
 Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 20 escalated to a human; 1 error.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			ctx := cmd.Context()
 			s, err := connect(loadOp, args[0])
 			if err != nil {
@@ -146,7 +147,27 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 			default:
 				return fmt.Errorf("--log-format must be text or json")
 			}
-			ev := events.New(sink, level)
+			ws := &workspace.Manager{StateDir: s.op.StateDir}
+			logDir, err := ws.LogDir(s.ref.Project, s.ref.IID, time.Now())
+			if err != nil {
+				return err
+			}
+			logFile, err := os.OpenFile(filepath.Join(logDir, "run.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				return err
+			}
+			defer logFile.Close()
+			// The file always gets everything, whatever the terminal shows.
+			fileSink := &events.TextSink{W: logFile, Layout: "2006-01-02 15:04:05"}
+			ev := events.New(events.Multi{events.Leveled{Sink: sink, Max: level}, fileSink}, events.Verbose)
+			defer func() {
+				var ee exitError
+				if err != nil && !errors.As(err, &ee) {
+					fileSink.Emit(events.Event{Time: time.Now(), Step: "error", Msg: err.Error()})
+				}
+			}()
+			ev.Verbosef("firehose", "command: %s", strings.Join(os.Args, " "))
+			ev.Infof("firehose", "logs in %s", logDir)
 			var localPolicy []byte
 			if policyPath != "" {
 				if policyPath, err = filepath.Abs(policyPath); err != nil {
@@ -176,7 +197,8 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 			out, err := core.Run(ctx, core.Deps{
 				Forge:       s.forge,
 				Runners:     map[string]runner.Runner{driver.Name(): driver},
-				Workspace:   &workspace.Manager{StateDir: s.op.StateDir},
+				Workspace:   ws,
+				LogDir:      logDir,
 				Operator:    s.op,
 				Events:      ev,
 				Scrubber:    secrets.NewScrubber(s.token),
@@ -185,6 +207,7 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 				ForgeHost:   s.host,
 				DenyRead:    denyRead(s.op),
 				KeepRun:     keep,
+				DryRun:      dryRun,
 
 				LocalPolicy:     localPolicy,
 				LocalPolicyPath: policyPath,
@@ -205,6 +228,7 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "print only the result line")
 	cmd.Flags().StringVar(&logFormat, "log-format", "text", "text or json")
 	cmd.Flags().StringVar(&policyPath, "policy", "", "use this local policy file instead of .firehose.yml on the target branch")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "write nothing to the merge request; print what would be posted instead")
 	cmd.Flags().BoolVar(&keep, "keep", false, "keep the run directory (checkout, context files, agent transcripts)")
 	cmd.MarkFlagsMutuallyExclusive("verbose", "quiet")
 	return cmd
@@ -235,7 +259,7 @@ func tokenEnvNames(op *config.Operator) []string {
 // denyRead lists credential locations the steward's sandbox may not read.
 func denyRead(op *config.Operator) []string {
 	home, _ := os.UserHomeDir()
-	out := []string{filepath.Join(op.StateDir, "mirrors")}
+	out := []string{filepath.Join(op.StateDir, "mirrors"), filepath.Join(op.StateDir, "logs")}
 	for _, p := range []string{".ssh", ".config/glab-cli", ".config/gh", ".config/firehose", ".git-credentials", ".netrc",
 		".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".gnupg", ".npmrc", ".pypirc", ".password-store"} {
 		out = append(out, filepath.Join(home, p))

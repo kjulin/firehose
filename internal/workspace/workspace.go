@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/kjulin/firehose/internal/forge"
 )
@@ -57,6 +58,25 @@ func sanitise(project string) (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+// LogDir creates and returns a private directory for the logs of one run:
+// StateDir/logs/<project>_<iid>/<timestamp>. Unlike a run directory it is
+// never removed.
+func (m *Manager) LogDir(project string, iid int, t time.Time) (string, error) {
+	name, err := sanitise(project)
+	if err != nil {
+		return "", err
+	}
+	state, err := filepath.Abs(m.StateDir)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(state, "logs", fmt.Sprintf("%s_%d", strings.ReplaceAll(name, "!", "_"), iid), t.Format("20060102-150405"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 // Open ensures a bare mirror of the project exists and fetches all branches
