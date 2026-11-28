@@ -121,7 +121,9 @@ func tools(a runner.Access) []string {
 func (d *Driver) Args(t runner.Task) ([]string, error) { return d.args(t, nil) }
 
 // args is Args with scratch: extra directories sandboxed commands may write
-// to, which the file tools get no access to.
+// to. They get no edit rule and are not added as working directories, so
+// the settings grant the file tools nothing there; that the tools are in fact
+// refused is not tested against the real CLI.
 func (d *Driver) args(t runner.Task, scratch []string) ([]string, error) {
 	if t.Access != runner.ReadOnly && t.Access != runner.SandboxedFull {
 		return nil, fmt.Errorf("claude-code: unknown access profile %d", t.Access)
