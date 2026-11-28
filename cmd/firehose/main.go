@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -42,7 +43,18 @@ const skillName = "firehose-setup"
 //go:embed starter.yml
 var starterPolicy []byte
 
+// version is set by the release build. A binary from "go install" takes it
+// from the module information instead.
 var version = "dev"
+
+func init() {
+	if version != "dev" {
+		return
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		version = strings.TrimPrefix(bi.Main.Version, "v")
+	}
+}
 
 // exitError carries a specific process exit code.
 type exitError struct{ code int }

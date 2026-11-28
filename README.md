@@ -39,12 +39,16 @@ The iteration ends in one of these results:
 
 ## Install
 
-Requirements: Go 1.27+, git, and [Claude Code](https://code.claude.com) on `PATH` and logged in. On Linux the steward's sandbox also needs `bubblewrap` and `socat`.
+Requirements: git, and [Claude Code](https://code.claude.com) on `PATH` and logged in. On Linux the steward's sandbox also needs `bubblewrap` and `socat`. Firehose runs on Linux and macOS.
 
 ```
-go install github.com/kjulin/firehose/cmd/firehose@latest
+curl -fsSL https://raw.githubusercontent.com/kjulin/firehose/main/install.sh | sh
 firehose doctor
 ```
+
+This downloads the binary of the latest release, verifies its checksum and puts it in `~/.local/bin`. Set `FIREHOSE_INSTALL_DIR` for another place, or `FIREHOSE_VERSION=v0.1.0` for a specific release.
+
+With Go 1.27 or later you can also build it yourself: `go install github.com/kjulin/firehose/cmd/firehose@latest`.
 
 ## Quick start
 
