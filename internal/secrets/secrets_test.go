@@ -42,7 +42,7 @@ func TestLoadToken(t *testing.T) {
 		{"no env name", "", "", "gitlab.example.com", "glab-token-value", "glab"},
 	}
 	for _, tt := range tests {
-		token, source, err := LoadToken(tt.env, tt.command, tt.host)
+		token, source, err := LoadToken(tt.env, tt.command, tt.host, "glab")
 		if err != nil || token != tt.token || source != tt.source {
 			t.Errorf("%s: got %q, %q, %v; want %q, %q", tt.name, token, source, err, tt.token, tt.source)
 		}
@@ -59,7 +59,7 @@ func TestLoadTokenErrors(t *testing.T) {
 		{"host looks like an option", "", "--help"},
 	}
 	for _, tt := range tests {
-		token, source, err := LoadToken("FH_UNSET", tt.command, tt.host)
+		token, source, err := LoadToken("FH_UNSET", tt.command, tt.host, "glab")
 		if err == nil || token != "" || source != "" {
 			t.Errorf("%s: got %q, %q, %v; want an error", tt.name, token, source, err)
 		} else if strings.Contains(err.Error(), tok) {
@@ -68,7 +68,7 @@ func TestLoadTokenErrors(t *testing.T) {
 	}
 
 	fakeGlab(t, "") // glab not installed
-	if _, _, err := LoadToken("FH_UNSET", "", "gitlab.example.com"); err == nil {
+	if _, _, err := LoadToken("FH_UNSET", "", "gitlab.example.com", "glab"); err == nil {
 		t.Error("no glab on PATH: want an error")
 	}
 }

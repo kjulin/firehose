@@ -73,6 +73,13 @@ It reads the repository, proposes rules, tests them and walks you through a dry 
    firehose run https://gitlab.example.com/group/project/-/merge_requests/42
    ```
 
+   On GitHub, give it the pull request URL. This page says "merge request" for both.
+
+   ```
+   export FIREHOSE_GITHUB_TOKEN=...          # or rely on an existing gh login
+   firehose run https://github.com/owner/repo/pull/42
+   ```
+
 To try firehose on a repository that has no policy yet, pass your own file: `firehose run --policy ./my-policy.yml <MR URL>`. It is used instead of the target branch's policy, and prompt overrides are read relative to it.
 
 To see what firehose would do without anyone else noticing, add `--dry-run`: nothing is written to the merge request, and the findings and verdicts are printed in the terminal instead. A dry run records no state, so each one starts from scratch.
@@ -164,7 +171,7 @@ Optional, at `~/.config/firehose/config.yml` or `$FIREHOSE_CONFIG`. It belongs t
 ```yaml
 observe: false                      # default true
 forge:
-  token_env: FIREHOSE_GITLAB_TOKEN  # or token_command: 'pass show firehose'
+  token_env: FIREHOSE_GITLAB_TOKEN  # default; FIREHOSE_GITHUB_TOKEN for GitHub. Or token_command: 'pass show firehose'
 limits:
   max_approve_tier: medium
   max_merge_tier: low
@@ -195,7 +202,23 @@ An unresolved review thread opened by a person blocks approval. So does draft st
 - **State lives on the merge request**, in comments by the firehose identity. Comments by anyone else are never read as state.
 - **Agents cannot commit.** Firehose commits exactly the files it checked against the allowed paths.
 
-For real approvals, give firehose its own identity (a GitLab project or group access token). A personal token cannot approve its own merge requests and blurs the audit trail.
+For real approvals, give firehose its own identity (a GitLab project or group access token; on GitHub a separate account). A personal token cannot approve its own merge requests and blurs the audit trail.
+
+### GitHub token
+
+A fine-grained personal access token for the repository needs these repository permissions:
+
+| Permission | Access | For |
+|---|---|---|
+| Pull requests | Read and write | Reading the pull request, comments and reviews; findings; approving |
+| Contents | Read and write | Cloning, pushing fixes, merging |
+| Issues | Read and write | The status comment |
+| Checks, Commit statuses | Read | CI state |
+| Actions | Read | Logs of failed jobs (optional) |
+
+For a dry run, read access to all of them is enough.
+
+GitHub accepts an approval for a commit that is no longer the head, so firehose checks the head before and after approving and dismisses its approval if the head moved in between. Turn on "Dismiss stale pull request approvals when new commits are pushed" in branch protection as well.
 
 ### Sandbox on Linux
 
@@ -208,7 +231,9 @@ The classifier, reviewer and approver are not affected.
 
 ## Known limits
 
-- GitLab only; Claude Code only. Both sit behind interfaces, with GitHub and Codex planned.
+- Claude Code is the only agent runner. It sits behind an interface, with Codex planned.
+- GitHub: reading a pull request, its comments and checks has been tried against github.com. Posting, approving and merging are only tested against a scripted server so far. Merges use a merge commit.
+- GitHub: an installation token of a GitHub App cannot be used yet, because firehose asks the API who it is.
 - Merge requests from forks are skipped.
 - Merge conflicts are escalated; the steward does not rebase.
 - On projects using merged-results pipelines or merge trains, the pipeline may not be found for the head commit. Untested.

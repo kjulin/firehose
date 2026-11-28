@@ -276,9 +276,9 @@ func overlay(base, over AgentSpec) AgentSpec {
 
 type Operator struct {
 	Forge struct {
-		Type         string `yaml:"type"`          // gitlab (default)
+		Type         string `yaml:"type"`          // gitlab | github; default: taken from the URL
 		URL          string `yaml:"url"`           // default: taken from the MR URL
-		TokenEnv     string `yaml:"token_env"`     // default FIREHOSE_GITLAB_TOKEN
+		TokenEnv     string `yaml:"token_env"`     // default FIREHOSE_GITLAB_TOKEN or FIREHOSE_GITHUB_TOKEN
 		TokenCommand string `yaml:"token_command"` // shell command printing the token
 	} `yaml:"forge"`
 	Observe *bool `yaml:"observe"` // default true: post verdicts, never push/approve/merge
@@ -332,11 +332,10 @@ func LoadOperator(path string, explicit bool) (*Operator, error) {
 			return nil, err
 		}
 	}
-	if o.Forge.Type == "" {
-		o.Forge.Type = "gitlab"
-	}
-	if o.Forge.TokenEnv == "" {
-		o.Forge.TokenEnv = "FIREHOSE_GITLAB_TOKEN"
+	switch o.Forge.Type {
+	case "", "gitlab", "github":
+	default:
+		return nil, fmt.Errorf("forge.type %q is not supported (gitlab or github)", o.Forge.Type)
 	}
 	if o.Claude.Path == "" {
 		o.Claude.Path = "claude"

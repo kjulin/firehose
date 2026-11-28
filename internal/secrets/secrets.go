@@ -33,10 +33,11 @@ const tokenTimeout = 30 * time.Second
 // LoadToken returns the forge token and where it came from. The first of
 // these that applies decides: the environment variable envName if set and
 // non-empty (source "env:<NAME>"); command, if not empty, run with `sh -c`
-// (source "command"); `glab config get token --host <host>` if host is not
-// empty and glab is on PATH (source "glab"). Surrounding whitespace is
-// trimmed. The error never contains the token or any command output.
-func LoadToken(envName, command, host string) (token, source string, err error) {
+// (source "command"); the login of the forge's own CLI, cli being "glab" or
+// "gh", if host is not empty and the CLI is on PATH (source is the CLI's
+// name). Surrounding whitespace is trimmed. The error never contains the
+// token or any command output.
+func LoadToken(envName, command, host, cli string) (token, source string, err error) {
 	if envName != "" {
 		if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
 			return v, "env:" + envName, nil
@@ -49,16 +50,30 @@ func LoadToken(envName, command, host string) (token, source string, err error) 
 		}
 		return token, "command", nil
 	}
-	if host != "" && !strings.HasPrefix(host, "-") {
-		if _, lookErr := exec.LookPath("glab"); lookErr == nil {
-			token, err = output("glab", "config", "get", "token", "--host", host)
+	var args []string
+	switch cli {
+	case "glab":
+		args = []string{"config", "get", "token", "--host", host}
+	case "gh":
+		args = []string{"auth", "token", "--hostname", host}
+	}
+	if args != nil && host != "" && !strings.HasPrefix(host, "-") {
+		if _, lookErr := exec.LookPath(cli); lookErr == nil {
+			token, err = output(cli, args...)
 			if err != nil {
-				return "", "", fmt.Errorf("secrets: glab token for %s: %w", host, err)
+				return "", "", fmt.Errorf("secrets: %s token for %s: %w", cli, host, err)
 			}
-			return token, "glab", nil
+			return token, cli, nil
 		}
 	}
-	return "", "", errors.New("secrets: no forge token: set " + cmp.Or(envName, "the token environment variable") + ", configure a token command or log in with glab")
+	return "", "", errors.New("secrets: no forge token: set " + cmp.Or(envName, "the token environment variable") + ", configure a token command" + prefixIf(" or log in with ", cli))
+}
+
+func prefixIf(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+	return prefix + s
 }
 
 // output runs a command and returns its trimmed stdout. Its stderr goes to

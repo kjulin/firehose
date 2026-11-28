@@ -752,14 +752,14 @@ func (it *iteration) waitCI() (forge.CIStatus, error) {
 		}
 		switch ci.State {
 		case forge.CIGreen:
-			ev.Infof("ci", "pipeline %s passed", ci.PipelineID)
+			ev.Infof("ci", "%s passed", ciName(ci))
 			return ci, nil
 		case forge.CIRed:
 			var names []string
 			for _, j := range ci.FailedJobs {
 				names = append(names, j.Name)
 			}
-			ev.Infof("ci", "pipeline %s failed%s", ci.PipelineID, orDefault(prefixIf(": ", strings.Join(names, ", ")), ""))
+			ev.Infof("ci", "%s failed%s", ciName(ci), orDefault(prefixIf(": ", strings.Join(names, ", ")), ""))
 			return ci, nil
 		case forge.CINone:
 			// A pipeline can take a moment to appear after a push.
@@ -769,7 +769,7 @@ func (it *iteration) waitCI() (forge.CIStatus, error) {
 			}
 		case forge.CIRunning:
 			if !announced {
-				ev.Infof("ci", "pipeline %s running, waiting", ci.PipelineID)
+				ev.Infof("ci", "%s running, waiting", ciName(ci))
 				announced = true
 			}
 		}
@@ -876,9 +876,11 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 	if role == runner.RoleSteward {
 		t.Access = runner.SandboxedFull
 		t.Sandbox = runner.SandboxPolicy{
-			WritePaths:   []string{it.run.Worktree},
-			DenyRead:     it.DenyRead,
-			NetworkAllow: slices.DeleteFunc(slices.Clone(it.Operator.Sandbox.NetworkAllow), func(h string) bool { return strings.EqualFold(h, it.ForgeHost) }),
+			WritePaths: []string{it.run.Worktree},
+			DenyRead:   it.DenyRead,
+			NetworkAllow: slices.DeleteFunc(slices.Clone(it.Operator.Sandbox.NetworkAllow), func(h string) bool {
+				return strings.EqualFold(h, it.ForgeHost) || strings.EqualFold(h, "api."+it.ForgeHost)
+			}),
 		}
 	}
 	if role != runner.RoleSteward {
@@ -963,4 +965,13 @@ func prefixIf(prefix, s string) string {
 		return ""
 	}
 	return prefix + s
+}
+
+// ciName is how a CI result is called in the log: GitLab has one pipeline
+// with a number, GitHub a set of checks.
+func ciName(ci forge.CIStatus) string {
+	if ci.PipelineID == "" {
+		return "checks"
+	}
+	return "pipeline " + ci.PipelineID
 }

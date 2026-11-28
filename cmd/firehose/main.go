@@ -26,6 +26,7 @@ import (
 	"github.com/kjulin/firehose/internal/diff"
 	"github.com/kjulin/firehose/internal/events"
 	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/forge/github"
 	"github.com/kjulin/firehose/internal/forge/gitlab"
 	"github.com/kjulin/firehose/internal/runner"
 	"github.com/kjulin/firehose/internal/runner/claudecode"
@@ -102,22 +103,38 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 	if err != nil {
 		return nil, err
 	}
-	if op.Forge.Type != "gitlab" {
-		return nil, fmt.Errorf("forge.type %q is not supported yet (only gitlab)", op.Forge.Type)
+	// The URL says which forge it is; forge.type in the operator config only
+	// has to agree.
+	kind, parse, cli, env := "gitlab", gitlab.ParseURL, "glab", "FIREHOSE_GITLAB_TOKEN"
+	if strings.Contains(mrURL, "/pull/") && !strings.Contains(mrURL, "/merge_requests/") {
+		kind, parse, cli, env = "github", github.ParseURL, "gh", "FIREHOSE_GITHUB_TOKEN"
 	}
-	base, ref, err := gitlab.ParseURL(mrURL)
+	if op.Forge.Type != "" && op.Forge.Type != kind {
+		return nil, fmt.Errorf("%s looks like a %s URL but the operator config says forge.type %s", mrURL, kind, op.Forge.Type)
+	}
+	op.Forge.Type = kind
+	if op.Forge.TokenEnv == "" {
+		op.Forge.TokenEnv = env
+	}
+	base, ref, err := parse(mrURL)
 	if err != nil {
 		return nil, err
 	}
 	if op.Forge.URL != "" && strings.TrimRight(op.Forge.URL, "/") != base {
-		return nil, fmt.Errorf("merge request is on %s but the operator config is for %s", base, op.Forge.URL)
+		return nil, fmt.Errorf("the URL is on %s but the operator config is for %s", base, op.Forge.URL)
 	}
 	u, _ := url.Parse(base)
-	token, source, err := secrets.LoadToken(op.Forge.TokenEnv, op.Forge.TokenCommand, u.Host)
+	token, source, err := secrets.LoadToken(op.Forge.TokenEnv, op.Forge.TokenCommand, u.Host, cli)
 	if err != nil {
 		return nil, fmt.Errorf("no forge token: set %s, or forge.token_command in the operator config: %w", op.Forge.TokenEnv, err)
 	}
-	return &session{op: op, forge: gitlab.New(base, token, nil), ref: ref, host: u.Hostname(), token: token, source: source, baseURL: base}, nil
+	s := &session{op: op, ref: ref, host: u.Hostname(), token: token, source: source, baseURL: base}
+	if kind == "github" {
+		s.forge = github.New(base, token, nil)
+	} else {
+		s.forge = gitlab.New(base, token, nil)
+	}
+	return s, nil
 }
 
 func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
@@ -197,8 +214,8 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 			if err != nil {
 				return err
 			}
-			if !s.op.ObserveMode() && s.source == "glab" {
-				ev.Infof("firehose", "warning: acting with your personal glab login (%s); approvals need a dedicated bot token", self)
+			if !s.op.ObserveMode() && (s.source == "glab" || s.source == "gh") {
+				ev.Infof("firehose", "warning: acting with your personal %s login (%s); approvals need a dedicated bot token", s.source, self)
 			}
 			out, err := core.Run(ctx, core.Deps{
 				Forge:       s.forge,

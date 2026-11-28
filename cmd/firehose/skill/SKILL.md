@@ -94,7 +94,7 @@ Every run keeps logs; the path is printed on the second line. `run.log` has ever
 Only needed once something should differ from the defaults. See the reference below. The usual order of going live:
 
 1. **Observe mode** (the default): firehose posts its classification, review and verdicts, but never pushes, approves or merges. Let it run on real merge requests for a while.
-2. **Live**: set `observe: false`. For real approvals firehose needs its own identity, a GitLab project or group access token with the `api` scope and at least Developer role. A personal token cannot approve its own merge requests and blurs the audit trail.
+2. **Live**: set `observe: false`. For real approvals firehose needs its own identity, on GitLab a project or group access token with the `api` scope and at least Developer role, on GitHub a separate account whose token can write pull requests, contents and issues and read checks. A personal token cannot approve its own merge requests and blurs the audit trail.
 3. Raise `max_approve_tier` and `max_merge_tier` one tier at a time, in the policy and, if set, in the operator limits.
 
 ### 8. Hand over
@@ -188,7 +188,7 @@ All keys are optional.
 ```yaml
 observe: false                      # default true
 forge:
-  token_env: FIREHOSE_GITLAB_TOKEN  # default; or
+  token_env: FIREHOSE_GITLAB_TOKEN  # default; FIREHOSE_GITHUB_TOKEN for a GitHub URL; or
   token_command: 'pass show firehose'
 limits:                             # cap any repository policy
   max_approve_tier: medium
@@ -202,7 +202,7 @@ escalation_hook: 'curl -d "$FIREHOSE_REASON" https://hooks.example.com/x'
 state_dir: ~/.local/state/firehose      # mirrors, run directories, logs
 ```
 
-Without a token setting, firehose falls back to an existing `glab` login, which is fine for dry runs and observe mode.
+Without a token setting, firehose falls back to an existing `glab` login (GitLab) or `gh` login (GitHub), which is fine for dry runs and observe mode. The forge is taken from the URL: `.../-/merge_requests/N` is GitLab, `.../pull/N` is GitHub.
 
 `sandbox.network_allow` matters as soon as the steward should run tests that download dependencies: list the package registries the project uses. The forge host is never reachable from the sandbox, whatever is listed.
 
