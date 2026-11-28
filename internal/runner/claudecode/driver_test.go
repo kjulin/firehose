@@ -634,6 +634,10 @@ func TestRunBuildCache(t *testing.T) {
 	bin, out := fakeClaude(t)
 	t.Setenv("GOCACHE", "/home/u/.cache/go-build")
 	t.Setenv("XDG_CACHE_HOME", "/home/u/.cache")
+	// Inside a Claude Code sandbox, such as a steward run on this repository,
+	// the variable is already set; the read-only case below expects it unset.
+	t.Setenv("CLAUDE_CODE_TMPDIR", "")
+	os.Unsetenv("CLAUDE_CODE_TMPDIR")
 	d := New(bin)
 	d.probe = func() (bool, string) { return true, "stub" }
 	dir := t.TempDir()
