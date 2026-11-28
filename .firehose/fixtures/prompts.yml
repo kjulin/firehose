@@ -1,0 +1,3 @@
+name: change in agent prompts
+files: [internal/roles/roles.go]
+expect: { tier: high, fired: [prompts] }

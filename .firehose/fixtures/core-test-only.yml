@@ -1,0 +1,3 @@
+name: only a test of the approval gate
+files: [internal/core/run_test.go]
+expect: { tier: high, fired: [core] }

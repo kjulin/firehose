@@ -1,0 +1,3 @@
+name: a new kind of file nobody wrote a rule for
+files: [Makefile]
+expect: { tier: medium, fired: [not-docs] }

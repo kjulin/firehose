@@ -1,0 +1,3 @@
+name: code outside the guarded packages
+files: [internal/events/events.go]
+expect: { tier: medium, fired: [not-docs] }
