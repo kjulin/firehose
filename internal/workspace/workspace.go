@@ -174,19 +174,22 @@ func (r *Repo) ReadFile(ctx context.Context, rev, path string) ([]byte, error) {
 	return out, nil
 }
 
-// ListDir returns the paths of the files directly in dir at rev, relative to
-// the repository root and sorted. A missing dir gives an empty list.
+// ListDir returns the paths of the regular files directly in dir at rev,
+// relative to the repository root and sorted. Subdirectories, submodules and
+// symlinks are left out. A missing dir gives an empty list.
 func (r *Repo) ListDir(ctx context.Context, rev, dir string) ([]string, error) {
 	if err := checkRev(rev); err != nil {
 		return nil, err
 	}
-	out, err := r.git().run(ctx, "ls-tree", "-z", "--name-only", rev, "--", strings.TrimSuffix(dir, "/")+"/")
+	out, err := r.git().run(ctx, "ls-tree", "-z", rev, "--", strings.TrimSuffix(dir, "/")+"/")
 	if err != nil {
 		return nil, err
 	}
 	var paths []string
-	for p := range strings.SplitSeq(string(out), "\x00") {
-		if p != "" {
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		// <mode> SP <type> SP <object> TAB <path>
+		meta, p, ok := strings.Cut(rec, "\t")
+		if mode, _, _ := strings.Cut(meta, " "); ok && (mode == "100644" || mode == "100755") {
 			paths = append(paths, p)
 		}
 	}

@@ -434,7 +434,7 @@ func (it *iteration) iterate() (Outcome, error) {
 		case "fix":
 			return it.fix(out, sres, changed, used)
 		case "escalate":
-			return it.escalate(out, "steward: "+orDefault(sres.Summary, "no reason given"))
+			return it.escalate(out, "steward: "+orDefault(strings.TrimSpace(sres.Summary), "no reason given"))
 		case "propose":
 		default:
 			return it.escalate(out, fmt.Sprintf("steward returned an unknown move %q", sres.Move))

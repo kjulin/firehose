@@ -1,11 +1,14 @@
 package classify
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kjulin/firehose/internal/config"
 	"github.com/kjulin/firehose/internal/diff"
@@ -363,5 +366,29 @@ expect:
 
 	if _, err := RunFixtures(p, filepath.Join(dir, "nope")); err == nil {
 		t.Error("missing dir: want error")
+	}
+}
+
+// An expression that would take forever is cut off by the cost limit and
+// fails safe to the top tier.
+func TestEvaluateCostLimit(t *testing.T) {
+	p := &config.RepoPolicy{Tiers: []string{"low", "high"}, Classifier: config.Classifier{Rules: []config.Rule{
+		{ID: "slow", Tier: "low", When: `files.exists(a, files.exists(b, files.exists(c, glob(a, b + c + "x"))))`},
+		{ID: "default", Tier: "low", When: "true"},
+	}}}
+	var f Facts
+	for i := range 2000 {
+		f.Files = append(f.Files, fmt.Sprintf("dir/file%d.go", i))
+	}
+	start := time.Now()
+	out, err := Evaluate(p, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Tier != "high" || !slices.ContainsFunc(out.Fired, func(x Fired) bool { return x.ID == "slow" && x.Tier == "high" }) {
+		t.Errorf("outcome %+v, want the slow rule to fail safe to high", out)
+	}
+	if d := time.Since(start); d > EvalTimeout {
+		t.Errorf("took %s", d)
 	}
 }

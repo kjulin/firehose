@@ -622,3 +622,26 @@ func TestLockMR(t *testing.T) {
 	}
 	again()
 }
+
+func TestListDir(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	if err := os.MkdirAll(filepath.Join(f.seed, "fx/sub.yml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write("fx/b.yml", "b\n")
+	f.write("fx/a.yml", "a\n")
+	f.write("fx/notes.txt", "n\n")
+	f.write("fx/sub.yml/inner.yml", "i\n")
+	if err := os.Symlink("a.yml", filepath.Join(f.seed, "fx/link.yml")); err != nil {
+		t.Fatal(err)
+	}
+	sha := f.commit("fixtures")
+	r := f.open()
+	got, err := r.ListDir(ctx, sha, "fx/")
+	if want := []string{"fx/a.yml", "fx/b.yml", "fx/notes.txt"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("ListDir = %q, %v; want %q", got, err, want)
+	}
+	if got, err := r.ListDir(ctx, sha, "missing"); err != nil || len(got) != 0 {
+		t.Errorf("missing dir: %q, %v", got, err)
+	}
+}

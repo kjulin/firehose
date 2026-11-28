@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -687,25 +688,51 @@ func TestDryRunWritesNothing(t *testing.T) {
 }
 
 func TestPolicyChangeIsChecked(t *testing.T) {
-	fixture := func(tier string) string {
-		return "name: small change\nfiles: [src/a.txt]\nexpect: {tier: " + tier + ", fired: [default]}\n"
+	fixture := func(name, tier string) string {
+		return "name: " + name + "\nfiles: [src/a.txt]\nexpect: {tier: " + tier + ", fired: [default]}\n"
 	}
+	edited := testPolicy + "\n# edited\n"
 	propose := fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "ready", "commit_message": ""}}
 	for _, tc := range []struct {
-		name, policy, tier string
-		ok                 bool
-		summary, failure   string
+		name             string
+		edit             func(dir string)
+		ok               bool
+		summary, failure string
 	}{
-		{"fixtures pass", testPolicy, "low", true, "all 1 rule fixtures pass", ""},
-		{"fixture fails", testPolicy, "high", false, "rule fixtures fail", "want tier high, got low"},
-		{"policy invalid", testPolicy + "classifier: {rules: [{id: x, tier: low, when: 'nope ==='}]}\n", "low", false, "is not valid", ""},
+		{"fixtures pass", func(dir string) {
+			write(t, filepath.Join(dir, ".firehose.yml"), edited)
+			write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), fixture("small", "low"))
+			write(t, filepath.Join(dir, ".firehose/fixtures/notes.txt"), "not a fixture\n")
+			write(t, filepath.Join(dir, ".firehose/fixtures/dir.yml/inner.yml"), "not a fixture either\n")
+		}, true, "all 1 rule fixtures pass", ""},
+		{"only a fixture changes", func(dir string) {
+			write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), fixture("small", "low"))
+		}, true, ".firehose.yml at this commit is valid and all 1 rule fixtures pass", ""},
+		{"fixture fails", func(dir string) {
+			write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), fixture("small", "high"))
+		}, false, "rule fixtures fail", "want tier high, got low"},
+		{"long fixture name", func(dir string) {
+			write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), fixture(strings.Repeat("x", 50_000), "high"))
+		}, false, "rule fixtures fail", "xxx…"},
+		{"oversized fixture", func(dir string) {
+			write(t, filepath.Join(dir, ".firehose/fixtures/big.yml"), fixture("big", "low")+"#"+strings.Repeat("x", maxPolicyBytes)+"\n")
+		}, false, "rule fixtures fail", "big.yml: larger than"},
+		{"too many fixtures", func(dir string) {
+			for i := range maxFixtures + 1 {
+				write(t, filepath.Join(dir, fmt.Sprintf(".firehose/fixtures/f%d.yml", i)), fixture("f", "low"))
+			}
+		}, false, "none were run", ""},
+		{"policy invalid", func(dir string) {
+			write(t, filepath.Join(dir, ".firehose.yml"), strings.Replace(testPolicy, "when: 'true'", "when: 'nope ==='", 1))
+		}, false, "is not valid", "classifier.rules[default]"},
+		{"policy removed", func(dir string) {
+			if err := os.Remove(filepath.Join(dir, ".firehose.yml")); err != nil {
+				t.Fatal(err)
+			}
+		}, true, "this change removes .firehose.yml", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, func(dir string) {
-				write(t, filepath.Join(dir, ".firehose.yml"), tc.policy+"\n# edited\n")
-				write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), fixture(tc.tier))
-				write(t, filepath.Join(dir, ".firehose/fixtures/notes.txt"), "not a fixture\n")
-			})
+			e := newEnv(t, tc.edit)
 			e.steward(propose)
 			out := e.mustRun(Escalated)
 			pc := e.state().Policy
@@ -714,6 +741,11 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 			}
 			if tc.failure != "" && (len(pc.Failures) != 1 || !strings.Contains(pc.Failures[0], tc.failure)) {
 				t.Fatalf("failures %q", pc.Failures)
+			}
+			for _, f := range pc.Failures {
+				if n := len([]rune(f)); n > maxFailureLen+1 {
+					t.Fatalf("failure of %d runes", n)
+				}
 			}
 			if blocked := strings.Contains(out.Reason, "does not pass its own checks"); blocked == tc.ok {
 				t.Fatalf("ok=%v but reason %q", tc.ok, out.Reason)
@@ -733,13 +765,43 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 	}
 }
 
+// Fixtures on a branch that has no policy file are run against the policy in
+// force, and the change is not reported as removing the policy.
+func TestFixturesWithoutPolicyAtHead(t *testing.T) {
+	e := newEnv(t, func(dir string) {
+		git(t, dir, "rm", "-q", "--cached", ".firehose.yml")
+		write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), "name: small\nfiles: [src/a.txt]\nexpect: {tier: high}\n")
+	})
+	// Make the target branch match, so the diff does not delete the file.
+	git(t, e.seed, "checkout", "-q", "main")
+	git(t, e.seed, "rm", "-q", ".firehose.yml")
+	git(t, e.seed, "commit", "-q", "-m", "drop policy")
+	git(t, e.seed, "checkout", "-q", "feature")
+	git(t, e.seed, "rebase", "-q", "main")
+	e.head = git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", "-q", "-f", e.remote, "main", "feature")
+	e.forge.Change.HeadSHA = e.head
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "1"}}
+	e.deps.LocalPolicy, e.deps.LocalPolicyPath = []byte(testPolicy), "policy.yml"
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
+	e.mustRun(Escalated)
+	pc := e.state().Policy
+	if pc == nil || pc.OK || !strings.Contains(pc.Summary, "rule fixtures fail against the policy in force") {
+		t.Fatalf("policy check %+v", pc)
+	}
+}
+
 func TestHeadline(t *testing.T) {
 	long := strings.Repeat("word ", 80)
 	for in, want := range map[string]string{
 		"steward: **Escalating: needs a human.**\n\nCI is green.\n- more": "steward: Escalating: needs a human.",
 		"\n\n## Blocked\nbecause": "Blocked",
 		"plain   reason":          "plain reason",
-		"":                        "",
+		"edits outside the allowed paths: pkg/__init__.py, secret/**": "edits outside the allowed paths: pkg/__init__.py, secret/**",
+		"run `go test` first":           "run go test first",
+		"```\n---\n**\n> #\nthe reason": "the reason",
+		"":                              "",
+		"**":                            "",
 	} {
 		if got := headline(in); got != want {
 			t.Errorf("headline(%q) = %q, want %q", in, got, want)
