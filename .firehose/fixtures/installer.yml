@@ -1,0 +1,3 @@
+name: install script change
+files: [install.sh]
+expect: { tier: high, fired: [release] }

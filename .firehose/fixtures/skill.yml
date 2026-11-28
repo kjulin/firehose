@@ -1,0 +1,3 @@
+name: skill text change
+files: [cmd/firehose/skills/firehose-setup/SKILL.md]
+expect: { tier: low }

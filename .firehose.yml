@@ -1,0 +1,70 @@
+# Firehose policy for firehose itself. Read from the target branch.
+# Test with: firehose config validate && firehose rules test
+
+# Opt in per pull request while we try it out.
+enabled_when: 'labels.exists(l, l == "firehose")'
+
+tiers: [low, medium, high, critical]
+
+classifier:
+  rules:
+    - id: secrets
+      tier: high
+      when: 'files.exists(f, glob(f, "internal/secrets/**"))'
+      reason: "Touches token loading or secret scrubbing"
+    - id: core
+      tier: high
+      when: 'files.exists(f, glob(f, "internal/core/**") && !f.endsWith("_test.go"))'
+      reason: "Touches the state machine, the approval gate or its guards"
+    - id: sandbox
+      tier: high
+      when: 'files.exists(f, glob(f, "internal/runner/claudecode/**") && !f.endsWith("_test.go"))'
+      reason: "Touches how agents are sandboxed and started"
+    - id: forge
+      tier: high
+      when: 'files.exists(f, glob(f, "internal/forge/**") && !f.endsWith("_test.go"))'
+      reason: "Touches the code that posts, approves and merges"
+    - id: prompts
+      tier: high
+      when: 'files.exists(f, glob(f, "internal/roles/**") && !f.endsWith("_test.go"))'
+      reason: "Touches agent prompts or result schemas"
+    - id: release
+      tier: high
+      when: 'files.exists(f, f == "install.sh" || f == ".goreleaser.yaml")'
+      reason: "Touches what users download and run"
+    - id: deps
+      tier: medium
+      when: 'diff.dependencies_changed'
+      reason: "Dependency change"
+    - id: large
+      tier: medium
+      when: 'diff.lines_changed > 400'
+      reason: "More than 400 changed lines"
+    - id: code
+      tier: medium
+      when: 'files.exists(f, f.endsWith(".go") && !f.endsWith("_test.go"))'
+      reason: "Changes Go code"
+    - id: default
+      tier: low
+      when: 'true'
+      reason: "Docs, tests or skills only"
+  agent_pass: true
+
+agents:
+  default: { runner: claude-code }
+  reviewer: { by_tier: { high: { effort: high } } }
+  steward:
+    max_edit_rounds: 3
+    paths:
+      deny:
+        - 'internal/secrets/**'
+        - 'internal/runner/claudecode/**'
+        - 'install.sh'
+        - '.goreleaser.yaml'
+  approver:
+    max_approve_tier: low
+    max_merge_tier: ""
+    require: { ci_green: true }
+
+budget: { per_call_usd: 5, per_mr_usd: 25 }
+escalation: { mention: [author] }

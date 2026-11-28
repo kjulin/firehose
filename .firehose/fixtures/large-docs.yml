@@ -1,0 +1,4 @@
+name: large docs rewrite
+files:
+  - { path: README.md, added: 300, deleted: 200 }
+expect: { tier: medium, fired: [large] }

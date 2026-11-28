@@ -1,0 +1,3 @@
+name: dependency bump
+files: [go.mod, go.sum]
+expect: { tier: medium, fired: [deps] }

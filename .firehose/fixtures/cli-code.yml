@@ -1,0 +1,3 @@
+name: small change in the CLI
+files: [cmd/firehose/main.go]
+expect: { tier: medium, fired: [code, default] }

@@ -1,0 +1,3 @@
+name: change in the sandbox driver
+files: [internal/runner/claudecode/driver.go]
+expect: { tier: high, fired: [sandbox] }
