@@ -156,6 +156,7 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 		// towards the budget, and the status comment must not stay "In progress".
 		if it.st != nil && it.run != nil {
 			it.st.Superseded = true
+			it.st.Result, it.st.Reason, it.st.Observe = Superseded, out.Reason, false
 			if serr := it.save(); serr != nil {
 				d.Events.Verbosef("firehose", "could not record the superseded state: %v", serr)
 			}
@@ -226,15 +227,17 @@ func (it *iteration) iterate() (Outcome, error) {
 	if it.repo, err = it.Workspace.Open(ctx, it.ref.Project, it.remote); err != nil {
 		return out, err
 	}
-	if !it.repo.Has(ctx, head) {
-		return out, fmt.Errorf("head %s is not in the repository after fetch", short(head))
-	}
 	// Right after a push the forge's API can still report the previous head.
 	// The branch was fetched a moment ago; if it is elsewhere, this head is
-	// already stale and no agent should run on it.
+	// already stale and no agent should run on it. This comes before the
+	// check below: after a force-push the stale head may not have been
+	// fetched at all.
 	if tip, err := it.repo.Resolve(ctx, "refs/heads/"+cr.SourceBranch); err == nil && tip != head {
 		it.newHead = tip
 		return out, fmt.Errorf("%w: the forge reports %s, the branch %s is at %s", errSuperseded, short(head), cr.SourceBranch, short(tip))
+	}
+	if !it.repo.Has(ctx, head) {
+		return out, fmt.Errorf("head %s is not in the repository after fetch", short(head))
 	}
 
 	// Policy comes from the target branch, never from the MR.
@@ -396,6 +399,7 @@ func (it *iteration) iterate() (Outcome, error) {
 		}
 		it.st.Review = &Review{Summary: rres.Summary, Findings: rres.Findings}
 		if err = it.postFindings(comments); err != nil {
+			it.st.Review = nil // threads are incomplete: a rerun on this commit must review and post again
 			return out, err
 		}
 		if it.DryRun {
@@ -614,7 +618,7 @@ func (it *iteration) fix(out Outcome, sres roles.StewardResult, changed []string
 	// The push is a compare-and-swap on the branch: it fails if the head moved.
 	if err = it.run.Push(ctx, it.remote, it.cr.SourceBranch, head); err != nil {
 		if errors.Is(err, workspace.ErrRemoteMoved) {
-			return out, errSuperseded
+			return out, fmt.Errorf("%w: %v", errSuperseded, err)
 		}
 		return out, err
 	}
@@ -648,7 +652,7 @@ func (it *iteration) approve(out Outcome, tier, mergeCeil string) (Outcome, erro
 	}
 	if err = it.Forge.Approve(ctx, it.ref, head); err != nil {
 		if errors.Is(err, forge.ErrSHAMismatch) {
-			return out, errSuperseded
+			return out, fmt.Errorf("%w: %v", errSuperseded, err)
 		}
 		return out, err
 	}

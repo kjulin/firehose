@@ -425,6 +425,21 @@ func TestSupersededWhilePostingFindings(t *testing.T) {
 	if e.calls(runner.RoleSteward) != 0 {
 		t.Fatal("steward ran on a superseded commit")
 	}
+
+	// The commit is the head again. Its threads were never posted, so the
+	// review must not count as done.
+	e.forge.SetHead(e.head)
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
+		Output: map[string]any{"summary": "one issue", "findings": []any{
+			map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
+		}},
+	}}
+	if _, err := e.run(); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.forge.Findings) != 1 {
+		t.Fatalf("findings after the rerun: %+v", e.forge.Findings)
+	}
 }
 
 // A superseded run records what it knows: the reviewer's cost counts towards
@@ -443,10 +458,10 @@ func TestSupersededRunSavesItsState(t *testing.T) {
 	}
 	e.superseded(movedHead)
 	st := loadStates(e.forge.Comments, e.forge.SelfName)[e.head]
-	if st == nil || !st.Superseded || st.CostUSD != 0.5 {
+	if st == nil || !st.Superseded || st.CostUSD != 0.5 || st.Result != Superseded {
 		t.Fatalf("state = %+v", st)
 	}
-	if body := e.forge.Comments[0].Body; !strings.Contains(body, "superseded by a newer commit") {
+	if body := e.forge.Comments[0].Body; !strings.Contains(body, "superseded by a newer commit") || strings.Contains(body, "In progress") {
 		t.Fatalf("status comment:\n%s", body)
 	}
 }
@@ -525,6 +540,25 @@ func TestSupersededWhenTheForgeLagsBehindTheBranch(t *testing.T) {
 	e.forge.SetHead(newer)
 	e.forge.CI[newer] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
 	e.mustRun(Merged)
+}
+
+// The author amends and force-pushes, and the forge still reports the old
+// head. A mirror that never fetched the old head does not have it; that is
+// still a stale head, not an error.
+func TestSupersededWhenTheForgeLagsBehindAForcePush(t *testing.T) {
+	e := newEnv(t, nil)
+	write(t, filepath.Join(e.seed, "src/a.txt"), "one\ntwo, amended\n")
+	git(t, e.seed, "commit", "-a", "--amend", "-m", "change, amended")
+	amended := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", "--force", e.remote, "feature")
+
+	e.superseded(amended)
+	if e.calls(runner.RoleReviewer) != 0 {
+		t.Fatal("reviewer ran on a stale head")
+	}
+	if len(e.forge.Comments) != 0 {
+		t.Fatalf("commented on a stale head: %+v", e.forge.Comments)
+	}
 }
 
 func TestNoPipelineBlocksApproval(t *testing.T) {
