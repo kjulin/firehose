@@ -93,6 +93,10 @@ func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activ
 			return runner.Result{}, fmt.Errorf("claude-code: %w", err)
 		}
 		defer os.RemoveAll(tmp)
+		// The cache below becomes a sandbox rule, which cannot hold every path.
+		if err := checkPath(tmp); err != nil {
+			return runner.Result{}, fmt.Errorf("claude-code: the temp directory cannot be used for the sandbox, set TMPDIR to a plain path: %w", err)
+		}
 		env = append(env, "CLAUDE_CODE_TMPDIR="+tmp)
 
 		// Build tools keep their result caches under the home directory,

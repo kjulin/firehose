@@ -677,3 +677,25 @@ func TestRunBuildCache(t *testing.T) {
 		t.Errorf("read-only agent: cache env = %q, want it untouched", got)
 	}
 }
+
+// A TMPDIR that cannot be written into a sandbox rule is reported as such.
+func TestRunRejectsUnusableTempDir(t *testing.T) {
+	bin, out := fakeClaude(t)
+	tmp := filepath.Join(t.TempDir(), "build(1)")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	d := New(bin)
+	d.probe = func() (bool, string) { return true, "stub" }
+	_, err := d.Run(context.Background(), runner.Task{Dir: "/work/run", Schema: schema, Access: runner.SandboxedFull}, nil)
+	if err == nil || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Fatalf("err = %v, want one that names TMPDIR", err)
+	}
+	if exists(filepath.Join(out, "args")) {
+		t.Error("claude was started")
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("temp directory not cleaned up: %v", left)
+	}
+}
