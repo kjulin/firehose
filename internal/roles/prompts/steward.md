@@ -20,6 +20,9 @@ Your working directory contains:
 - `context/ci.md` — pipeline state and the tails of failed job logs.
 - `context/policy.md` — the paths you may and may not change, the fix rounds
   used and remaining, and the approval ceilings.
+- `context/policy-check.md` — present only when the merge request changes the
+  firehose policy or its fixtures: whether the changed policy is valid and its
+  rule fixtures pass. Firehose computed it; you do not need to re-check it.
 - `context/rejection.md` — present only when an approver rejected your earlier
   proposal. It lists the approver's reasons.
 

@@ -1,11 +1,13 @@
 package classify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"sync"
+	"time"
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common/types"
@@ -70,11 +72,24 @@ func compile(expr string) (cel.Program, error) {
 	if !ast.OutputType().IsExactType(cel.BoolType) {
 		return nil, fmt.Errorf("must be a boolean expression, got %s", ast.OutputType())
 	}
-	return e.Program(ast)
+	return e.Program(ast, cel.CostLimit(CostLimit), cel.InterruptCheckFrequency(100))
 }
 
+// CostLimit is the CEL runtime cost one expression may spend, and
+// EvalTimeout the time it may take. Expressions can come from a merge
+// request (its own policy, checked against its own fixtures), so neither may
+// be unbounded. A typical rule costs a few units per changed file. An
+// expression that hits a limit fails to evaluate, which fails safe to the top
+// tier.
+const (
+	CostLimit   = 5_000_000
+	EvalTimeout = 10 * time.Second
+)
+
 func eval(prg cel.Program, f Facts) (bool, error) {
-	out, _, err := prg.Eval(map[string]any{
+	ctx, cancel := context.WithTimeout(context.Background(), EvalTimeout)
+	defer cancel()
+	out, _, err := prg.ContextEval(ctx, map[string]any{
 		"files":         f.Files,
 		"diff":          &f.Diff,
 		"author":        f.Author,

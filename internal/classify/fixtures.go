@@ -101,12 +101,17 @@ func RunFixtures(p *config.RepoPolicy, dir string) ([]FixtureResult, error) {
 }
 
 func runFixture(p *config.RepoPolicy, file string) FixtureResult {
-	res := FixtureResult{Name: filepath.Base(file)}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		res.Err = err
-		return res
+		return FixtureResult{Name: filepath.Base(file), Err: err}
 	}
+	return RunFixture(p, file, data)
+}
+
+// RunFixture evaluates one fixture given as YAML. file names it in results
+// and errors.
+func RunFixture(p *config.RepoPolicy, file string, data []byte) FixtureResult {
+	res := FixtureResult{Name: filepath.Base(file)}
 	var fx fixture
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)

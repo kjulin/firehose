@@ -323,6 +323,18 @@ func (it *iteration) iterate() (Outcome, error) {
 		it.st.Tier = tier
 	}
 	ev.Infof("classify", "tier %s", tier)
+	if it.st.Policy, err = it.checkPolicyChange(df, head); err != nil {
+		return out, err
+	}
+	if pc := it.st.Policy; pc != nil {
+		ev.Infof("policy", "%s", pc.Summary)
+		for _, f := range pc.Failures {
+			ev.Infof("policy", "  %s", oneLine(f))
+		}
+		if err = it.writeContext(map[string]string{"policy-check.md": pc.render()}); err != nil {
+			return out, err
+		}
+	}
 	if err = it.writeClassification(); err != nil {
 		return out, err
 	}
@@ -422,7 +434,7 @@ func (it *iteration) iterate() (Outcome, error) {
 		case "fix":
 			return it.fix(out, sres, changed, used)
 		case "escalate":
-			return it.escalate(out, "steward: "+orDefault(sres.Summary, "no reason given"))
+			return it.escalate(out, "steward: "+orDefault(strings.TrimSpace(sres.Summary), "no reason given"))
 		case "propose":
 		default:
 			return it.escalate(out, fmt.Sprintf("steward returned an unknown move %q", sres.Move))
@@ -491,6 +503,9 @@ func (it *iteration) iterate() (Outcome, error) {
 func (it *iteration) eligibility(ci forge.CIStatus, comments []forge.Comment, tier string) (hard []string, aboveCeiling bool) {
 	if it.policy.RequireCIGreen() && ci.State != forge.CIGreen {
 		hard = append(hard, fmt.Sprintf("CI is %s, not green", ci.State))
+	}
+	if it.st.Policy != nil && !it.st.Policy.OK {
+		hard = append(hard, "the changed firehose policy does not pass its own checks")
 	}
 	if it.cr.Draft {
 		hard = append(hard, "merge request is a draft")
@@ -620,7 +635,7 @@ func (it *iteration) skip(out Outcome, reason string) (Outcome, error) {
 
 // escalate posts the reason, notifies the configured people and ends the run.
 func (it *iteration) escalate(out Outcome, reason string) (Outcome, error) {
-	out.Result, out.Reason = Escalated, oneLine(reason)
+	out.Result, out.Reason = Escalated, headline(reason)
 	if err := it.finish(out); err != nil {
 		return out, err
 	}
