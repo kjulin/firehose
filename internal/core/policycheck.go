@@ -145,9 +145,20 @@ func (pc *PolicyCheck) render() string {
 // maxHeadline is the longest reason shown on the result line.
 const maxHeadline = 200
 
-// emphasis matches markdown bold and code spans that wrap text. Underscores
-// are left alone: they are far more often part of a file name.
-var emphasis = regexp.MustCompile("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
+// bold matches a markdown bold span. What is a mark is decided by the
+// characters inside the span, not around it: the text starts right after the
+// opening mark and ends right before the closing one, or in a /** glob that
+// the closing mark follows directly. A ** next to a slash
+// or a star is part of a glob such as dir/** or **/x, not a mark; so is one
+// directly after a word character. The closing mark may not be followed by a
+// slash or a star either, as in a quoted `**/x` inside a span; RE2 has no
+// lookahead, so the match takes that character and headline puts it back and
+// repeats. code matches a code span. Underscores are left alone: they are far
+// more often part of a file name.
+var (
+	bold = regexp.MustCompile(`(^|[^/*\w])\*\*([^\s/*](?:.*?(?:[^\s/*]|/\*\*))??)\*\*($|[^/*])`)
+	code = regexp.MustCompile("`([^`]+)`")
+)
 
 // headline reduces a reason, which may be an agent's multi-paragraph
 // markdown, to one plain line: its first line that has text once heading,
@@ -155,7 +166,15 @@ var emphasis = regexp.MustCompile("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
 func headline(s string) string {
 	for l := range strings.SplitSeq(s, "\n") {
 		l = strings.TrimLeft(strings.Join(strings.Fields(l), " "), "#> ")
-		l = strings.TrimSpace(emphasis.ReplaceAllString(l, "$1$2"))
+		// Repeat: the character taken after one span may open the next.
+		for {
+			n := bold.ReplaceAllString(l, "$1$2$3")
+			if n == l {
+				break
+			}
+			l = n
+		}
+		l = strings.TrimSpace(code.ReplaceAllString(l, "$1"))
 		if strings.ContainsFunc(l, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 			return clip(l, maxHeadline)
 		}

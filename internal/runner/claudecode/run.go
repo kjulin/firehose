@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -53,19 +54,34 @@ func (d *Driver) env() []string {
 	return out
 }
 
+// cacheEnv points the build-result caches of common tools at dir. The cache
+// lives for one agent run only: a cache shared between runs would let one
+// merge request plant build results that a later run trusts.
+//
+// Only caches of derived results are moved. Download caches (Go's module
+// cache, npm, pip, everything else under ~/.cache) stay where they are,
+// readable but not writable, so what is already on the machine remains
+// usable; XDG_CACHE_HOME is therefore left alone. None of these variables
+// means anything to the claude process itself, which also receives them.
+func cacheEnv(dir string) []string {
+	return []string{
+		"GOCACHE=" + filepath.Join(dir, "go-build"),
+		"GOLANGCI_LINT_CACHE=" + filepath.Join(dir, "golangci-lint"),
+		"RUFF_CACHE_DIR=" + filepath.Join(dir, "ruff"),
+		"MYPY_CACHE_DIR=" + filepath.Join(dir, "mypy"),
+	}
+}
+
 // Run implements runner.Runner. On an error that came with a result event
 // (budget, agent error, no structured output) the returned Result still
 // carries the usage.
 func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activity) (runner.Result, error) {
-	argv, err := d.Args(t)
-	if err != nil {
-		return runner.Result{}, err
-	}
 	bin, err := exec.LookPath(d.Bin)
 	if err != nil {
 		return runner.Result{}, fmt.Errorf("%w: %q: %v", ErrNotFound, d.Bin, err)
 	}
 	env := d.env()
+	var scratch []string
 	if t.Access == runner.SandboxedFull {
 		if ok, detail := d.sandboxProbe(); !ok {
 			return runner.Result{}, fmt.Errorf("%w: %s", ErrSandbox, detail)
@@ -77,7 +93,24 @@ func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activ
 			return runner.Result{}, fmt.Errorf("claude-code: %w", err)
 		}
 		defer os.RemoveAll(tmp)
+		// The cache below becomes a sandbox rule, which cannot hold every path.
+		if err := checkPath(tmp); err != nil {
+			return runner.Result{}, fmt.Errorf("claude-code: the temp directory cannot be used for the sandbox, set TMPDIR to a plain path: %w", err)
+		}
 		env = append(env, "CLAUDE_CODE_TMPDIR="+tmp)
+
+		// Build tools keep their result caches under the home directory,
+		// which is read-only in the sandbox, so a Go build could not run.
+		cache := filepath.Join(tmp, "cache")
+		if err := os.Mkdir(cache, 0o700); err != nil {
+			return runner.Result{}, fmt.Errorf("claude-code: %w", err)
+		}
+		scratch = append(scratch, cache)
+		env = append(env, cacheEnv(cache)...)
+	}
+	argv, err := d.args(t, scratch)
+	if err != nil {
+		return runner.Result{}, err
 	}
 
 	var logw io.Writer = io.Discard

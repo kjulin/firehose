@@ -282,6 +282,8 @@ cat > "$FAKE_OUT/stdin"
 pwd > "$FAKE_OUT/cwd"
 for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_OUT/args"
 echo "${FAKE_NAMED-unset}|${FAKE_VALUED-unset}|${FAKE_KEPT-unset}|${CLAUDE_CODE_MESSAGING_TOKEN-unset}" > "$FAKE_OUT/env"
+echo "${GOCACHE-unset}|${CLAUDE_CODE_TMPDIR-unset}|${XDG_CACHE_HOME-unset}" > "$FAKE_OUT/cache"
+[ -d "${GOCACHE%/*}" ] && echo yes > "$FAKE_OUT/cache-exists"
 if [ -n "$FAKE_HANG" ]; then
   trap '' TERM
   sleep 300 &
@@ -593,5 +595,107 @@ func TestCheck(t *testing.T) {
 	}
 	if d.Name() != "claude-code" {
 		t.Errorf("name = %q", d.Name())
+	}
+}
+
+// A scratch directory is writable for sandboxed commands only: no edit rule
+// and no extra working directory for the file tools.
+func TestScratchPaths(t *testing.T) {
+	d := New("claude")
+	task := runner.Task{
+		Role: runner.RoleSteward, Dir: "/work/run", Schema: schema, Access: runner.SandboxedFull,
+		Sandbox: runner.SandboxPolicy{WritePaths: []string{"/work/run/repo"}},
+	}
+	argv, err := d.args(task, []string{"/tmp/fh/cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := parseSettings(t, argv)
+	if want := []string{"/work/run/repo", "/tmp/fh/cache"}; !slices.Equal(s.Sandbox.Filesystem.AllowWrite, want) {
+		t.Errorf("allowWrite = %q, want %q", s.Sandbox.Filesystem.AllowWrite, want)
+	}
+	if strings.Contains(strings.Join(s.Permissions.Allow, " "), "cache") || slices.Contains(argv, "--add-dir") {
+		t.Errorf("scratch path leaked to the file tools: allow %q, argv %q", s.Permissions.Allow, argv)
+	}
+	if _, err := d.args(task, []string{"/tmp/fh/ca*che"}); err == nil {
+		t.Error("a scratch path with pattern characters must be rejected")
+	}
+	for _, kv := range cacheEnv("/tmp/fh/cache") {
+		if _, v, _ := strings.Cut(kv, "="); !strings.HasPrefix(v, "/tmp/fh/cache") {
+			t.Errorf("%s points outside the cache directory", kv)
+		}
+	}
+}
+
+// Run gives a sandboxed agent a cache directory inside its private temp
+// directory, allows sandboxed writes to it, and removes it afterwards. A
+// read-only agent gets none.
+func TestRunBuildCache(t *testing.T) {
+	bin, out := fakeClaude(t)
+	t.Setenv("GOCACHE", "/home/u/.cache/go-build")
+	t.Setenv("XDG_CACHE_HOME", "/home/u/.cache")
+	// Inside a Claude Code sandbox, such as a steward run on this repository,
+	// the variable is already set; the read-only case below expects it unset.
+	t.Setenv("CLAUDE_CODE_TMPDIR", "")
+	os.Unsetenv("CLAUDE_CODE_TMPDIR")
+	d := New(bin)
+	d.probe = func() (bool, string) { return true, "stub" }
+	dir := t.TempDir()
+
+	transcript(t, initFull, resultOK)
+	if _, err := d.Run(context.Background(), runner.Task{
+		Role: runner.RoleSteward, Dir: dir, Schema: schema, Access: runner.SandboxedFull,
+		Sandbox: runner.SandboxPolicy{WritePaths: []string{filepath.Join(dir, "repo")}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(strings.TrimSpace(read(t, filepath.Join(out, "cache"))), "|")
+	gocache, tmp, xdg := parts[0], parts[1], parts[2]
+	cache := filepath.Dir(gocache)
+	if tmp == "unset" || cache != filepath.Join(tmp, "cache") {
+		t.Errorf("GOCACHE = %q, want it under %q/cache", gocache, tmp)
+	}
+	if xdg != "/home/u/.cache" {
+		t.Errorf("XDG_CACHE_HOME = %q, must be left alone", xdg)
+	}
+	if !exists(filepath.Join(out, "cache-exists")) {
+		t.Error("the cache directory did not exist while the agent ran")
+	}
+	if exists(tmp) {
+		t.Errorf("%s was not removed after the run", tmp)
+	}
+	s := parseSettings(t, strings.Split(strings.TrimSpace(read(t, filepath.Join(out, "args"))), "\n"))
+	if want := []string{filepath.Join(dir, "repo"), cache}; !slices.Equal(s.Sandbox.Filesystem.AllowWrite, want) {
+		t.Errorf("allowWrite = %q, want %q", s.Sandbox.Filesystem.AllowWrite, want)
+	}
+
+	transcript(t, initRO, resultOK)
+	if _, err := d.Run(context.Background(), runner.Task{Role: runner.RoleReviewer, Dir: dir, Schema: schema}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(read(t, filepath.Join(out, "cache"))); got != "/home/u/.cache/go-build|unset|/home/u/.cache" {
+		t.Errorf("read-only agent: cache env = %q, want it untouched", got)
+	}
+}
+
+// A TMPDIR that cannot be written into a sandbox rule is reported as such.
+func TestRunRejectsUnusableTempDir(t *testing.T) {
+	bin, out := fakeClaude(t)
+	tmp := filepath.Join(t.TempDir(), "build(1)")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	d := New(bin)
+	d.probe = func() (bool, string) { return true, "stub" }
+	_, err := d.Run(context.Background(), runner.Task{Dir: "/work/run", Schema: schema, Access: runner.SandboxedFull}, nil)
+	if err == nil || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Fatalf("err = %v, want one that names TMPDIR", err)
+	}
+	if exists(filepath.Join(out, "args")) {
+		t.Error("claude was started")
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("temp directory not cleaned up: %v", left)
 	}
 }

@@ -82,6 +82,10 @@ escalate. Do not propose again without a change.
 - Reproduce before you fix when you can: run the failing test or command in the
   shell. After the fix, run the relevant tests again. If you cannot run them
   (missing tools, no network), say so in the summary; do not claim they pass.
+- Builds work as they are: `GOCACHE` and similar result caches point to a
+  writable directory. Do not set cache variables yourself. Download caches are
+  read-only, so a dependency missing on this machine cannot be installed, even
+  from an allowed host; say so in the summary if a build needs one.
 - Do not run `git commit`, `git push`, `git rebase`, `git reset` or anything
   else that changes history or the index. Leave your edits in the working tree
   under `repo/`. The harness commits exactly what it finds changed there.

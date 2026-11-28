@@ -203,3 +203,43 @@ Then return the structured result: number = 1, summary = one line per step, "N: 
 		}
 	}
 }
+
+// TestLiveBuildCache checks that a sandboxed agent can build and test a Go
+// module, which needs a writable build cache. Run with FIREHOSE_LIVE_SANDBOX=1
+// on a machine that has Go.
+func TestLiveBuildCache(t *testing.T) {
+	d := liveDriver(t, "FIREHOSE_LIVE_SANDBOX")
+	d.AllowUnixSockets = os.Getenv("FIREHOSE_LIVE_ALLOW_UNIX_SOCKETS") == "1"
+	if ok, detail := d.sandboxProbe(); !ok {
+		t.Fatalf("sandbox cannot start here: %s", detail)
+	}
+	base := t.TempDir()
+	dir := filepath.Join(base, "run")
+	repo := filepath.Join(dir, "repo")
+	mustWrite(t, filepath.Join(repo, "go.mod"), "module example.test/m\n\ngo 1.21\n")
+	mustWrite(t, filepath.Join(repo, "m.go"), "package m\n\nfunc Two() int { return 2 }\n")
+	mustWrite(t, filepath.Join(repo, "m_test.go"), "package m\n\nimport \"testing\"\n\nfunc TestTwo(t *testing.T) {\n\tif Two() != 2 {\n\t\tt.Fatal()\n\t}\n}\n")
+	log := filepath.Join(base, "transcript.jsonl")
+	res, err := d.Run(context.Background(), runner.Task{
+		Role: runner.RoleSteward,
+		Prompt: `Perform every step exactly as written, one tool call per step, even if a step fails.
+1. Bash: cd repo && go test ./... && echo tests-passed-$((40+2))
+2. Bash: go env GOCACHE; echo cache-is-$GOCACHE
+3. Bash: echo x > "$GOCACHE/../probe" && echo scratch-written-$((40+2))
+Then return the structured result: number = 1, summary = one line per step, "N: ok" or "N: failed (<short error>)".`,
+		Dir: dir, Schema: schema, Access: runner.SandboxedFull,
+		Sandbox: runner.SandboxPolicy{WritePaths: []string{repo}},
+		Model:   "haiku", Budget: 0.5, Timeout: 5 * time.Minute, LogPath: log,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := read(t, log)
+	t.Logf("cost $%.4f\n%s", res.Usage.CostUSD, res.Output)
+	// Run creates the agent's temp directory with this prefix in os.TempDir.
+	for _, want := range []string{"tests-passed-42", "scratch-written-42", "cache-is-" + filepath.Join(os.TempDir(), "firehose-claude-")} {
+		if !strings.Contains(transcript, want) {
+			t.Errorf("transcript lacks %q", want)
+		}
+	}
+}
