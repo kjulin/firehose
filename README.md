@@ -52,13 +52,22 @@ With Go 1.27 or later you can also build it yourself: `go install github.com/kju
 
 ## Quick start
 
-The quickest way to configure firehose is to let Claude Code do it with you. Install the setup skill, then ask Claude Code to "set up firehose for this repository":
+The quickest way is to let Claude Code set it up with you. Install the skills, then open Claude Code in your repository and type `/firehose-setup`:
 
 ```
 firehose skill install
 ```
 
-It reads the repository, proposes rules, tests them and walks you through a dry run. To do it by hand:
+It walks through these steps, and the first four need no new token or account, only the login you already use for the repository:
+
+1. Check the machine (`firehose doctor`).
+2. Write a policy for the repository and test its rules.
+3. Open a merge request with the policy.
+4. Dry-run firehose on that merge request. It writes nothing; expect the top tier and an escalation, because a change to the policy is always for a human.
+5. Choose how firehose will run.
+6. Set that up, with firehose's own identity.
+
+A second skill, `firehose-policy`, helps tune the rules later and explains results. To do it by hand:
 
 1. In your repository, write a starter policy and adjust it:
 
@@ -73,20 +82,20 @@ It reads the repository, proposes rules, tests them and walks you through a dry 
 3. Run it on a merge request:
 
    ```
-   export FIREHOSE_GITLAB_TOKEN=...          # or rely on an existing glab login
+   export FIREHOSE_GITLAB_TOKEN=...          # or rely on a glab login or git's HTTPS credential
    firehose run https://gitlab.example.com/group/project/-/merge_requests/42
    ```
 
    On GitHub, give it the pull request URL. This page says "merge request" for both.
 
    ```
-   export FIREHOSE_GITHUB_TOKEN=...          # or rely on an existing gh login
+   export FIREHOSE_GITHUB_TOKEN=...          # or rely on a gh login or git's HTTPS credential
    firehose run https://github.com/owner/repo/pull/42
    ```
 
 To try firehose on a repository that has no policy yet, pass your own file: `firehose run --policy ./my-policy.yml <MR URL>`. It is used instead of the target branch's policy, and prompt overrides are read relative to it.
 
-To see what firehose would do without anyone else noticing, add `--dry-run`: nothing is written to the merge request, and the findings and verdicts are printed in the terminal instead. A dry run records no state, so each one starts from scratch.
+To see what firehose would do without anyone else noticing, add `--dry-run`: nothing is written to the merge request, and the findings and verdicts are printed in the terminal instead. A dry run records no state, so each one starts from scratch. Together with `--policy` it also runs on a merge request that `enabled_when` would exclude, and says so.
 
 Firehose starts in **observe mode**: it posts its classification, review and verdicts, but never pushes, approves or merges. Switch that off in the operator config once you trust it.
 
@@ -113,7 +122,7 @@ Logs are never deleted automatically, and the steward's sandbox cannot read them
 | `firehose rules test [dir]` | Run rule fixtures from `.firehose/fixtures`. |
 | `firehose config validate [file]` | Check a policy file, including every rule expression. |
 | `firehose init` | Write a starter `.firehose.yml`. |
-| `firehose skill install` | Install a Claude Code skill that helps configure firehose. `--project` installs it into the repository instead of your user directory. |
+| `firehose skill install` | Install the Claude Code skills `firehose-setup` and `firehose-policy`. `--project` installs them into the repository instead of your user directory. |
 | `firehose doctor [MR URL]` | Check git, Claude Code, the sandbox and, with a URL, the forge token. |
 
 ## Policy: `.firehose.yml`

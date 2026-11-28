@@ -642,6 +642,18 @@ func TestLocalPolicyReplacesTargetBranch(t *testing.T) {
 	}
 }
 
+func TestDryRunWithLocalPolicyIgnoresEnabledWhen(t *testing.T) {
+	policy := []byte("enabled_when: 'labels.exists(l, l == \"firehose\")'\nclassifier: {rules: [{id: default, tier: low, when: 'true'}]}\n")
+	e := newEnv(t, nil)
+	e.deps.LocalPolicy, e.deps.LocalPolicyPath = policy, "policy.yml"
+	e.mustRun(Skipped) // a real run honours enabled_when
+
+	e = newEnv(t, nil)
+	e.deps.LocalPolicy, e.deps.LocalPolicyPath, e.deps.DryRun = policy, "policy.yml", true
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
+	e.mustRun(Escalated)
+}
+
 func TestDryRunWritesNothing(t *testing.T) {
 	for name, steward := range map[string]fakerunner.Response{
 		"propose":  {Output: map[string]any{"move": "propose", "summary": "ready", "commit_message": ""}},

@@ -1,11 +1,11 @@
 ---
-name: firehose-setup
-description: Set up or change firehose, the CLI that classifies, reviews, fixes and approves merge requests. Use when the user wants to configure firehose for a repository, write or tune .firehose.yml or its classifier rules, set up the operator config or forge token, fix a failing `firehose doctor`, or understand why firehose gave a merge request a certain tier or result.
+name: firehose-policy
+description: Write, test or change the configuration of firehose, the CLI that classifies, reviews, fixes and approves merge requests. Use when the user wants to write or tune .firehose.yml or its classifier rules, add rule fixtures, change the operator config, or understand why firehose gave a merge request a certain tier or result. For a first-time setup of a repository, use firehose-setup instead.
 ---
 
-# Setting up firehose
+# Writing a firehose policy
 
-Firehose runs one iteration on a merge request: plain-code rules set a risk tier, agents review and fix, and plain-code rules decide whether approval is allowed. Your job is to help the user write the two config files and prove they behave as intended before anything touches a real merge request.
+Firehose runs one iteration on a merge request: plain-code rules set a risk tier, agents review and fix, and plain-code rules decide whether approval is allowed. Your job is to help the user write a policy and prove it behaves as intended before it touches a real merge request.
 
 Two files, two owners:
 
@@ -28,37 +28,30 @@ The `firehose` binary is the source of truth. If anything here disagrees with `f
 
 ## Steps
 
-### 1. Check the machine
-
-Run `firehose doctor`. Fix what fails before going on:
-
-- `claude` missing or not logged in: the user must install and log in to Claude Code.
-- `sandbox` fails on Linux with an AppArmor or user-namespace message: explain the two choices and let the user pick. Either lift the AppArmor restriction for `bwrap` (keeps the full sandbox), or set `sandbox.allow_unix_sockets: true` in the operator config (file and network limits still apply, but sandboxed commands can reach unix sockets on the host). Only the steward needs the sandbox.
-
-### 2. Learn the repository
+### 1. Learn the repository
 
 Find out, by reading rather than asking where you can:
 
 - Where database migrations live.
-- Where CI definitions live (`.gitlab-ci.yml` and anything it includes). If they are outside the default `ci_files` globs, set `ci_files`.
+- Where CI definitions live (`.gitlab-ci.yml` or `.github/workflows`, and anything they include). If they are outside the default `ci_files` globs, set `ci_files`.
 - Which paths are sensitive: authentication, authorisation, payments, billing, secrets, infrastructure and deployment, public API contracts, data deletion.
 - Which paths are low risk: docs, tests, translations, generated files.
 - What typical merge requests look like: `git log --stat -30` on the default branch shows sizes and hot paths.
 - Existing review rules: `CODEOWNERS`, contribution docs, merge request templates.
 
-### 3. Agree the decisions with the user
+### 2. Agree the decisions with the user
 
 Ask only what the repository cannot tell you. Offer a recommendation with each question.
 
 1. Which merge requests should firehose act on? Recommend opting in with a label (`enabled_when: 'labels.exists(l, l == "firehose")'`) while trying it out.
-2. Which areas are high risk, and is your list from step 2 right?
+2. Which areas are high risk, and is your list from step 1 right?
 3. Up to which tier may firehose approve? Recommend the lowest tier only.
 4. May it also merge? Recommend no at first (`max_merge_tier: ""`).
 5. May the steward push fixes, and which paths are off limits to it?
 6. Who is mentioned on escalation? Default is the author.
 7. Spending limits per agent call and per merge request.
 
-### 4. Write the policy
+### 3. Write the policy
 
 If there is no `.firehose.yml`, run `firehose init` in the repository root and edit the result. See the policy reference below.
 
@@ -70,36 +63,22 @@ Writing rules:
 - Prefer path rules for sensitive areas and size rules as a backstop.
 - You do not need rules for `.firehose.yml`, `.firehose/` or CI definitions. Those are always top tier, and the steward can never edit them.
 
-### 5. Test the rules
+### 4. Test the rules
 
 1. `firehose config validate` checks structure and compiles every expression. A typo in a fact name is an error here.
 2. Write fixtures in `.firehose/fixtures/`, one YAML file per case. Cover at least: a docs-only change, a typical small code change, one case per sensitive area, a migration, a dependency bump, an oversized change. Base them on real past merge requests where possible.
 3. `firehose rules test` runs them.
 4. `firehose classify --base origin/<default branch>` classifies the current local changes, with no network and no agent. Use `--label`, `--author`, `--draft` to simulate metadata.
 
-### 6. Dry run on a real merge request
-
-Ask the user for a merge request URL, then:
+### 5. Try it on a real merge request
 
 ```
 firehose run --dry-run --policy .firehose.yml <MR URL>
 ```
 
-Nothing is written to the merge request. It still reads from the forge, clones the repository and calls Claude, so it costs model usage. Go through the output with the user: is the tier right, are the findings useful, is the result what they expected? Adjust and repeat.
+Nothing is written to the merge request. It still reads from the forge, clones the repository and calls Claude, so it costs model usage. With `--dry-run --policy`, a false `enabled_when` does not skip the run; the output says a real run would have skipped. Go through the output with the user: is the tier right, are the findings useful, is the result what they expected? Adjust and repeat.
 
-Every run keeps logs; the path is printed on the second line. `run.log` has every event, and the `NN-<role>.jsonl` files are the full agent transcripts. Read these when a result is surprising.
-
-### 7. Set up the operator config
-
-Only needed once something should differ from the defaults. See the reference below. The usual order of going live:
-
-1. **Observe mode** (the default): firehose posts its classification, review and verdicts, but never pushes, approves or merges. Let it run on real merge requests for a while.
-2. **Live**: set `observe: false`. For real approvals firehose needs its own identity, on GitLab a project or group access token with the `api` scope and at least Developer role, on GitHub a separate account whose token can write pull requests, contents and issues and read checks. A personal token cannot approve its own merge requests and blurs the audit trail.
-3. Raise `max_approve_tier` and `max_merge_tier` one tier at a time, in the policy and, if set, in the operator limits.
-
-### 8. Hand over
-
-Tell the user what you wrote, what the tests showed, and what remains for them: merging `.firehose.yml` to the target branch, creating the bot token, and adding the label to merge requests they want handled.
+Every run keeps logs; the path is printed at the start. `run.log` has every event, and the `NN-<role>.jsonl` files are the full agent transcripts. Read these when a result is surprising.
 
 ## Policy reference: `.firehose.yml`
 
@@ -202,9 +181,15 @@ escalation_hook: 'curl -d "$FIREHOSE_REASON" https://hooks.example.com/x'
 state_dir: ~/.local/state/firehose      # mirrors, run directories, logs
 ```
 
-Without a token setting, firehose falls back to an existing `glab` login (GitLab) or `gh` login (GitHub), which is fine for dry runs and observe mode. The forge is taken from the URL: `.../-/merge_requests/N` is GitLab, `.../pull/N` is GitHub.
+Without a token setting, firehose falls back to an existing `glab` login (GitLab) or `gh` login (GitHub), and then to the HTTPS password git's credential helper holds for the forge host. That is fine for dry runs and observe mode. The forge is taken from the URL: `.../-/merge_requests/N` is GitLab, `.../pull/N` is GitHub.
 
 `sandbox.network_allow` matters as soon as the steward should run tests that download dependencies: list the package registries the project uses. The forge host is never reachable from the sandbox, whatever is listed.
+
+Going live, in order:
+
+1. **Observe mode** (the default): firehose posts its classification, review and verdicts, but never pushes, approves or merges. Let it run on real merge requests for a while.
+2. **Live**: set `observe: false`. For real approvals firehose needs its own identity: on GitLab a project or group access token with the `api` scope and at least Developer role, on GitHub a separate account whose token can write pull requests, contents and issues and read checks. A personal token cannot approve its own merge requests and blurs the audit trail.
+3. Raise `max_approve_tier` and `max_merge_tier` one tier at a time, in the policy and, if set, in the operator limits.
 
 ## Controlling a single merge request
 
@@ -219,6 +204,7 @@ These can only tighten the policy:
 |---|---|
 | `SKIPPED no .firehose.yml on <branch>` | Policy not merged yet. Use `--policy`. |
 | `SKIPPED` with a label or `enabled_when` reason | The merge request does not match `enabled_when`, or carries `firehose:off`. |
+| `no forge token` | No token variable, no `glab` or `gh` login, and no HTTPS credential in git (typical with SSH remotes). Set `FIREHOSE_GITLAB_TOKEN` or `FIREHOSE_GITHUB_TOKEN`. |
 | Top tier, rule `firehose-no-rule-matched` | No rule fired. Add a catch-all. |
 | Top tier, rule `firehose-protected-paths` | The change touches the policy or CI definitions. Intended. |
 | `ESCALATED` with "steward agent failed" | Read the steward's `.stderr` and `.jsonl` in the run's log directory; most often the sandbox. Run `firehose doctor`. |

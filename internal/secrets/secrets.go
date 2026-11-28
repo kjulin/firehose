@@ -35,7 +35,8 @@ const tokenTimeout = 30 * time.Second
 // non-empty (source "env:<NAME>"); command, if not empty, run with `sh -c`
 // (source "command"); the login of the forge's own CLI, cli being "glab" or
 // "gh", if host is not empty and the CLI is on PATH (source is the CLI's
-// name). Surrounding whitespace is trimmed. The error never contains the
+// name); the password git's credential helpers hold for https://host (source
+// "git-credential"). Surrounding whitespace is trimmed. The error never contains the
 // token or any command output.
 func LoadToken(envName, command, host, cli string) (token, source string, err error) {
 	if envName != "" {
@@ -57,16 +58,50 @@ func LoadToken(envName, command, host, cli string) (token, source string, err er
 	case "gh":
 		args = []string{"auth", "token", "--hostname", host}
 	}
-	if args != nil && host != "" && !strings.HasPrefix(host, "-") {
+	usable := host != "" && !strings.HasPrefix(host, "-") && !strings.ContainsAny(host, "\n\r")
+	var cliErr error
+	if args != nil && usable {
 		if _, lookErr := exec.LookPath(cli); lookErr == nil {
-			token, err = output(cli, args...)
-			if err != nil {
-				return "", "", fmt.Errorf("secrets: %s token for %s: %w", cli, host, err)
+			if token, err = output(cli, args...); err == nil {
+				return token, cli, nil
 			}
-			return token, cli, nil
+			cliErr = fmt.Errorf("secrets: %s token for %s: %w", cli, host, err)
 		}
 	}
+	if usable {
+		if token = gitCredential(host); token != "" {
+			return token, "git-credential", nil
+		}
+	}
+	if cliErr != nil {
+		return "", "", cliErr
+	}
 	return "", "", errors.New("secrets: no forge token: set " + cmp.Or(envName, "the token environment variable") + ", configure a token command" + prefixIf(" or log in with ", cli))
+}
+
+// gitCredential asks git's credential helpers for the HTTPS password stored
+// for host, which is an API token when the user clones over HTTPS with one.
+// It never prompts, and returns "" when nothing is stored.
+func gitCredential(host string) string {
+	if _, err := exec.LookPath("git"); err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tokenTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-c", "credential.interactive=false", "credential", "fill")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GCM_INTERACTIVE=never")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if v, ok := strings.CutPrefix(line, "password="); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func prefixIf(prefix, s string) string {

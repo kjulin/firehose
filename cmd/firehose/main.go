@@ -5,7 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,10 +35,16 @@ import (
 	"github.com/kjulin/firehose/internal/workspace"
 )
 
-//go:embed skill/SKILL.md
-var setupSkill []byte
+//go:embed skills
+var skillFS embed.FS
 
-const skillName = "firehose-setup"
+// skillNames are the Claude Code skills shipped in the binary. The first is
+// the entry point users are pointed to.
+var skillNames = []string{"firehose-setup", "firehose-policy"}
+
+func skillBody(name string) ([]byte, error) {
+	return skillFS.ReadFile("skills/" + name + "/SKILL.md")
+}
 
 //go:embed starter.yml
 var starterPolicy []byte
@@ -226,8 +232,8 @@ Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
 			if err != nil {
 				return err
 			}
-			if !s.op.ObserveMode() && (s.source == "glab" || s.source == "gh") {
-				ev.Infof("firehose", "warning: acting with your personal %s login (%s); approvals need a dedicated bot token", s.source, self)
+			if !s.op.ObserveMode() && (s.source == "glab" || s.source == "gh" || s.source == "git-credential") {
+				ev.Infof("firehose", "warning: acting with your personal login from %s (%s); approvals need a dedicated bot token", s.source, self)
 			}
 			out, err := core.Run(ctx, core.Deps{
 				Forge:       s.forge,
@@ -535,13 +541,14 @@ func skillCmd() *cobra.Command {
 	var project bool
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "Install the " + skillName + " skill for Claude Code",
-		Long: `Install a Claude Code skill that helps configure firehose: writing and
-testing the policy, the operator config, and a first dry run.
+		Short: "Install the firehose skills for Claude Code",
+		Long: `Install two Claude Code skills: firehose-setup walks through setting
+firehose up for a repository, and firehose-policy helps write and test the
+policy and explains results.
 
-By default the skill is installed for your user (~/.claude/skills). With
---project it goes into .claude/skills of the current directory, to be
-committed and shared with the repository. Installing again updates it.`,
+By default they are installed for your user (~/.claude/skills). With
+--project they go into .claude/skills of the current directory, to be
+committed and shared with the repository. Installing again updates them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			base := ".claude"
@@ -554,37 +561,53 @@ committed and shared with the repository. Installing again updates it.`,
 					base = filepath.Join(home, ".claude")
 				}
 			}
-			dir := filepath.Join(base, "skills", skillName)
-			path := filepath.Join(dir, "SKILL.md")
-			verb := "installed"
-			if old, err := os.ReadFile(path); err == nil {
-				if bytes.Equal(old, setupSkill) {
-					fmt.Printf("%s is already up to date\n", path)
-					return nil
+			for _, name := range skillNames {
+				body, err := skillBody(name)
+				if err != nil {
+					return err
 				}
-				verb = "updated"
+				dir := filepath.Join(base, "skills", name)
+				path := filepath.Join(dir, "SKILL.md")
+				verb := "installed"
+				if old, err := os.ReadFile(path); err == nil {
+					if bytes.Equal(old, body) {
+						fmt.Printf("%s is already up to date\n", path)
+						continue
+					}
+					verb = "updated"
+				}
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(path, body, 0o644); err != nil {
+					return err
+				}
+				fmt.Printf("%s %s\n", verb, path)
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(path, setupSkill, 0o644); err != nil {
-				return err
-			}
-			fmt.Printf("%s %s\nIn Claude Code, ask to \"set up firehose for this repository\" or type /%s.\n", verb, path, skillName)
+			fmt.Printf("In Claude Code, open your repository and type /%s. If the command is not offered, restart Claude Code.\n", skillNames[0])
 			return nil
 		},
 	}
 	install.Flags().BoolVar(&project, "project", false, "install into ./.claude/skills instead of your user directory")
 	show := &cobra.Command{
-		Use:   "show",
-		Short: "Print the skill",
-		Args:  cobra.NoArgs,
+		Use:       "show [" + strings.Join(skillNames, "|") + "]",
+		Short:     "Print a skill (default: " + skillNames[0] + ")",
+		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
+		ValidArgs: skillNames,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, err := os.Stdout.Write(setupSkill)
+			name := skillNames[0]
+			if len(args) == 1 {
+				name = args[0]
+			}
+			body, err := skillBody(name)
+			if err != nil {
+				return err
+			}
+			_, err = os.Stdout.Write(body)
 			return err
 		},
 	}
-	cmd := &cobra.Command{Use: "skill", Short: "Install the Claude Code skill that helps configure firehose"}
+	cmd := &cobra.Command{Use: "skill", Short: "Install the Claude Code skills that set up and configure firehose"}
 	cmd.AddCommand(install, show)
 	return cmd
 }

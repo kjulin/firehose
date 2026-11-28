@@ -24,6 +24,41 @@ func fakeGlab(t *testing.T, script string) {
 		}
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	// Keep git away from the real credential helpers of this machine.
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
+}
+
+// fakeGitCredential makes git's credential helper answer for one host.
+func fakeGitCredential(t *testing.T, host, password string) {
+	t.Helper()
+	helper := `!f() { grep -qx "host=` + host + `" && echo username=x && echo "password=` + password + `"; }; f`
+	cfg := "[credential]\n\thelper = \"" + strings.ReplaceAll(helper, `"`, `\"`) + "\"\n"
+	if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadTokenGitCredential(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		t.Skip("no git")
+	}
+	fakeGlab(t, "exit 1") // installed, not logged in
+	fakeGitCredential(t, "gitlab.example.com", tok)
+	token, source, err := LoadToken("FH_UNSET", "", "gitlab.example.com", "glab")
+	if err != nil || token != tok || source != "git-credential" {
+		t.Fatalf("got %q, %q, %v", token, source, err)
+	}
+	if token, _, err := LoadToken("FH_UNSET", "", "other.example.com", "glab"); err == nil || token != "" {
+		t.Fatalf("other host: got %q, %v; want the glab error", token, err)
+	}
+	fakeGlab(t, "echo from-glab") // a CLI login wins
+	fakeGitCredential(t, "gitlab.example.com", tok)
+	if token, source, _ := LoadToken("FH_UNSET", "", "gitlab.example.com", "glab"); token != "from-glab" || source != "glab" {
+		t.Fatalf("got %q, %q; want the glab login", token, source)
+	}
 }
 
 func TestLoadToken(t *testing.T) {

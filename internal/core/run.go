@@ -233,7 +233,12 @@ func (it *iteration) iterate() (Outcome, error) {
 	if on, err := classify.Enabled(it.policy, facts); err != nil {
 		return out, fmt.Errorf("enabled_when: %w", err)
 	} else if !on {
-		return it.skip(out, "enabled_when is false for this merge request")
+		// A dry run with a local policy is someone trying a policy out, often
+		// on a merge request that has no opt-in label yet.
+		if !it.DryRun || it.LocalPolicy == nil {
+			return it.skip(out, "enabled_when is false for this merge request")
+		}
+		ev.Infof("config", "enabled_when is false: a real run would skip this merge request; continuing because this is a dry run with --policy")
 	}
 
 	comments, err := it.Forge.ListComments(ctx, it.ref)
