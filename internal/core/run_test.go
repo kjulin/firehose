@@ -805,13 +805,15 @@ func TestHeadline(t *testing.T) {
 		"allowed: **/testdata/** only": "allowed: **/testdata/** only",
 		"**a:** **b.**":                "a: b.",
 		"**Escalating: I may not edit `**/*.yml`, so a human must.** I made no edits.": "Escalating: I may not edit **/*.yml, so a human must. I made no edits.",
-		"**a** **b** **c**":                     "a b c",
-		"\"**Escalating**\" [**x**](url)":       "\"Escalating\" [x](url)",
-		"steward:**x** **Escalating**—no edits": "steward:x Escalating—no edits",
-		"run `go test` first":                   "run go test first",
-		"```\n---\n**\n> #\nthe reason":         "the reason",
-		"":                                      "",
-		"**":                                    "",
+		"**a** **b** **c**": "a b c",
+		"**Escalating: the fix is under internal/x/**** I made no edits.": "Escalating: the fix is under internal/x/** I made no edits.",
+		"**see a/** and b/**** now, not c/**":                             "see a/** and b/** now, not c/**",
+		"\"**Escalating**\" [**x**](url)":                                 "\"Escalating\" [x](url)",
+		"steward:**x** **Escalating**—no edits":                           "steward:x Escalating—no edits",
+		"run `go test` first":                                             "run go test first",
+		"```\n---\n**\n> #\nthe reason":                                   "the reason",
+		"":                                                                "",
+		"**":                                                              "",
 	} {
 		if got := headline(in); got != want {
 			t.Errorf("headline(%q) = %q, want %q", in, got, want)

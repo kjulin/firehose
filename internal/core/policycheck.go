@@ -147,7 +147,8 @@ const maxHeadline = 200
 
 // bold matches a markdown bold span. What is a mark is decided by the
 // characters inside the span, not around it: the text starts right after the
-// opening mark and ends right before the closing one. A ** next to a slash
+// opening mark and ends right before the closing one, or in a /** glob that
+// the closing mark follows directly. A ** next to a slash
 // or a star is part of a glob such as dir/** or **/x, not a mark; so is one
 // directly after a word character. The closing mark may not be followed by a
 // slash or a star either, as in a quoted `**/x` inside a span; RE2 has no
@@ -155,7 +156,7 @@ const maxHeadline = 200
 // repeats. code matches a code span. Underscores are left alone: they are far
 // more often part of a file name.
 var (
-	bold = regexp.MustCompile(`(^|[^/*\w])\*\*([^\s/*](?:.*?[^\s/*])??)\*\*($|[^/*])`)
+	bold = regexp.MustCompile(`(^|[^/*\w])\*\*([^\s/*](?:.*?(?:[^\s/*]|/\*\*))??)\*\*($|[^/*])`)
 	code = regexp.MustCompile("`([^`]+)`")
 )
 
