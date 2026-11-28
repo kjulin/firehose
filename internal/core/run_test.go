@@ -799,11 +799,17 @@ func TestHeadline(t *testing.T) {
 		"plain   reason":          "plain reason",
 		"edits outside the allowed paths: pkg/__init__.py, secret/**":                                "edits outside the allowed paths: pkg/__init__.py, secret/**",
 		"steward: **Escalating: I may not edit `internal/x/**`, so a human must.** I made no edits.": "steward: Escalating: I may not edit internal/x/**, so a human must. I made no edits.",
-		"deny a/** and b/**":            "deny a/** and b/**",
-		"run `go test` first":           "run go test first",
-		"```\n---\n**\n> #\nthe reason": "the reason",
-		"":                              "",
-		"**":                            "",
+		"deny a/** and b/**": "deny a/** and b/**",
+		"steward: I may not edit **/*.yml or internal/core/**, so a human must.":                   "steward: I may not edit **/*.yml or internal/core/**, so a human must.",
+		"steward: **Escalating: I may not edit internal/x/**, so a human must.** I made no edits.": "steward: Escalating: I may not edit internal/x/**, so a human must. I made no edits.",
+		"allowed: **/testdata/** only":          "allowed: **/testdata/** only",
+		"**a:** **b.**":                         "a: b.",
+		"\"**Escalating**\" [**x**](url)":       "\"Escalating\" [x](url)",
+		"steward:**x** **Escalating**—no edits": "steward:x Escalating—no edits",
+		"run `go test` first":                   "run go test first",
+		"```\n---\n**\n> #\nthe reason":         "the reason",
+		"":                                      "",
+		"**":                                    "",
 	} {
 		if got := headline(in); got != want {
 			t.Errorf("headline(%q) = %q, want %q", in, got, want)

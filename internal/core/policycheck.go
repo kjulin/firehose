@@ -145,12 +145,14 @@ func (pc *PolicyCheck) render() string {
 // maxHeadline is the longest reason shown on the result line.
 const maxHeadline = 200
 
-// bold matches a markdown bold span: the opening mark starts a word and the
-// closing mark ends one. A glob such as dir/** inside the span, or on its
-// own, is not a mark. code matches a code span. Underscores are left alone:
-// they are far more often part of a file name.
+// bold matches a markdown bold span. What is a mark is decided by the
+// characters inside the span, not around it: the text starts right after the
+// opening mark and ends right before the closing one. A ** next to a slash
+// or a star is part of a glob such as dir/** or **/x, not a mark; so is one
+// directly after a word character. code matches a code span. Underscores are
+// left alone: they are far more often part of a file name.
 var (
-	bold = regexp.MustCompile(`(^|[\s(])\*\*(\S.*?)\*\*($|[\s.,;:)!?])`)
+	bold = regexp.MustCompile(`(^|[^/*\w])\*\*([^\s/*](?:.*?[^\s/*])??)\*\*`)
 	code = regexp.MustCompile("`([^`]+)`")
 )
 
@@ -160,7 +162,7 @@ var (
 func headline(s string) string {
 	for l := range strings.SplitSeq(s, "\n") {
 		l = strings.TrimLeft(strings.Join(strings.Fields(l), " "), "#> ")
-		l = strings.TrimSpace(code.ReplaceAllString(bold.ReplaceAllString(l, "$1$2$3"), "$1"))
+		l = strings.TrimSpace(code.ReplaceAllString(bold.ReplaceAllString(l, "$1$2"), "$1"))
 		if strings.ContainsFunc(l, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 			return clip(l, maxHeadline)
 		}
