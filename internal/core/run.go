@@ -38,6 +38,9 @@ const (
 	Merged    Result = "MERGED"    // approval stamped and merged
 	Escalated Result = "ESCALATED" // a human is needed
 	Skipped   Result = "SKIPPED"   // firehose does not apply to this MR
+	// Superseded means the head is no longer the commit this iteration was
+	// for. Nothing was pushed, approved or merged; run again for the new head.
+	Superseded Result = "SUPERSEDED"
 )
 
 // Outcome is the result of one iteration.
@@ -55,14 +58,15 @@ func (o Outcome) ExitCode() int {
 	switch {
 	case o.Result == Escalated:
 		return 20
-	case o.Result == Pushed && !o.Observe:
+	case o.Result == Pushed && !o.Observe, o.Result == Superseded:
 		return 10
 	}
 	return 0
 }
 
-// ErrSuperseded means the head SHA moved while the iteration was running.
-var ErrSuperseded = errors.New("superseded: the merge request head changed during the run")
+// errSuperseded stops an iteration whose head SHA is no longer the head. Run
+// turns it into the Superseded result: a moved head is a normal event.
+var errSuperseded = errors.New("superseded: the merge request head changed")
 
 const stewardTrailer = "Firehose-Steward"
 
@@ -115,6 +119,7 @@ type iteration struct {
 	over      Overrides
 	observe   bool
 	started   time.Time
+	newHead   string            // where the head went, when the iteration was superseded and it is known
 	files     map[string]string // context files; the copy on disk is rebuilt from this before every agent
 }
 
@@ -142,6 +147,12 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 	defer unlock()
 
 	out, err = it.iterate()
+	// The forge refuses a finding, an approval or a merge for a commit that is
+	// no longer the head; that is the same event.
+	if errors.Is(err, errSuperseded) || errors.Is(err, forge.ErrSHAMismatch) {
+		d.Events.Verbosef("firehose", "stopped: %v", err)
+		out.Result, out.Reason, err = Superseded, it.movedTo(out.SHA), nil
+	}
 	if it.run != nil {
 		keep := d.KeepRun || err != nil
 		if keep {
@@ -152,7 +163,7 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 	if err != nil {
 		return out, err
 	}
-	out.Observe = it.observe && out.Result != Skipped && out.Result != Escalated
+	out.Observe = it.observe && out.Result != Skipped && out.Result != Escalated && out.Result != Superseded
 	msg := string(out.Result)
 	if out.Observe && d.DryRun {
 		msg = "DRY RUN  would be " + msg
@@ -166,6 +177,20 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 	}
 	d.Events.Result(msg, map[string]any{"result": out.Result, "observe": out.Observe, "sha": out.SHA, "new_sha": out.NewSHA})
 	return out, nil
+}
+
+// movedTo is the reason line of a superseded iteration that ran for head.
+func (it *iteration) movedTo(head string) string {
+	now := it.newHead
+	if now == "" {
+		if live, err := it.Forge.GetChange(it.ctx, it.ref); err == nil && live.HeadSHA != head {
+			now = live.HeadSHA
+		}
+	}
+	if now == "" {
+		return fmt.Sprintf("the head is no longer %s; run again", short(head))
+	}
+	return fmt.Sprintf("the head moved from %s to %s; run again", short(head), short(now))
 }
 
 func (it *iteration) iterate() (Outcome, error) {
@@ -195,6 +220,13 @@ func (it *iteration) iterate() (Outcome, error) {
 	}
 	if !it.repo.Has(ctx, head) {
 		return out, fmt.Errorf("head %s is not in the repository after fetch", short(head))
+	}
+	// Right after a push the forge's API can still report the previous head.
+	// The branch was fetched a moment ago; if it is elsewhere, this head is
+	// already stale and no agent should run on it.
+	if tip, err := it.repo.Resolve(ctx, "refs/heads/"+cr.SourceBranch); err == nil && tip != head {
+		it.newHead = tip
+		return out, fmt.Errorf("%w: the forge reports %s, the branch %s is at %s", errSuperseded, short(head), cr.SourceBranch, short(tip))
 	}
 
 	// Policy comes from the target branch, never from the MR.
@@ -390,7 +422,8 @@ func (it *iteration) iterate() (Outcome, error) {
 		return out, err
 	}
 	if it.cr.HeadSHA != head {
-		return out, ErrSuperseded
+		it.newHead = it.cr.HeadSHA
+		return out, errSuperseded
 	}
 	it.over = parseOverrides(ctx, it.Forge, it.cr, comments, it.self)
 	if it.over.Off {
@@ -572,7 +605,7 @@ func (it *iteration) fix(out Outcome, sres roles.StewardResult, changed []string
 	// The push is a compare-and-swap on the branch: it fails if the head moved.
 	if err = it.run.Push(ctx, it.remote, it.cr.SourceBranch, head); err != nil {
 		if errors.Is(err, workspace.ErrRemoteMoved) {
-			return out, ErrSuperseded
+			return out, errSuperseded
 		}
 		return out, err
 	}
@@ -601,11 +634,12 @@ func (it *iteration) approve(out Outcome, tier, mergeCeil string) (Outcome, erro
 		return out, err
 	}
 	if live.HeadSHA != head || it.st.SHA != head {
-		return out, ErrSuperseded
+		it.newHead = live.HeadSHA
+		return out, errSuperseded
 	}
 	if err = it.Forge.Approve(ctx, it.ref, head); err != nil {
 		if errors.Is(err, forge.ErrSHAMismatch) {
-			return out, ErrSuperseded
+			return out, errSuperseded
 		}
 		return out, err
 	}
@@ -617,7 +651,7 @@ func (it *iteration) approve(out Outcome, tier, mergeCeil string) (Outcome, erro
 			ev.Infof("merge", "merged %s (tier %s within merge ceiling %s)", short(head), tier, mergeCeil)
 			out.Result = Merged
 		case errors.Is(err, forge.ErrSHAMismatch):
-			return out, ErrSuperseded
+			return out, errSuperseded
 		default:
 			ev.Infof("merge", "approved but not merged: %v", err)
 			out.Reason = "merge failed: " + oneLine(err.Error())
@@ -806,7 +840,7 @@ func (it *iteration) waitCI() (forge.CIStatus, error) {
 			return ci, err
 		}
 		if live.HeadSHA != head {
-			return ci, ErrSuperseded
+			return ci, errSuperseded
 		}
 	}
 }

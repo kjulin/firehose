@@ -35,6 +35,7 @@ The iteration ends in one of these results:
 | `APPROVED`, `MERGED` | Approval stamped, and merged if the tier allows. | 0 |
 | `ESCALATED` | A human is needed; the reason is on the merge request. | 20 |
 | `SKIPPED` | Firehose does not apply to this merge request. | 0 |
+| `SUPERSEDED` | The head commit changed while the iteration ran, or just before it. Nothing was pushed, approved or merged. Run again for the new commit. | 10 |
 
 
 ## Install
