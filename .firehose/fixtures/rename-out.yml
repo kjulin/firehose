@@ -1,0 +1,4 @@
+name: file moved out of a guarded package
+files:
+  - { path: internal/events/run.go, old_path: internal/core/run.go, status: R }
+expect: { tier: high, fired: [core] }

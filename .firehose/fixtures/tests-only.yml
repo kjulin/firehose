@@ -1,3 +1,0 @@
-name: only tests in a sensitive package
-files: [internal/core/run_test.go, internal/secrets/secrets_test.go]
-expect: { tier: high, fired: [secrets] }

@@ -1,0 +1,3 @@
+name: release config change
+files: [.goreleaser.yaml]
+expect: { tier: high, fired: [release] }

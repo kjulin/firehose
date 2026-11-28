@@ -8,30 +8,44 @@ tiers: [low, medium, high, critical]
 
 classifier:
   rules:
+    # Tests count too: a change that guts the tests of a guarded package is
+    # as risky as a change to the package.
     - id: secrets
       tier: high
       when: 'files.exists(f, glob(f, "internal/secrets/**"))'
       reason: "Touches token loading or secret scrubbing"
     - id: core
       tier: high
-      when: 'files.exists(f, glob(f, "internal/core/**") && !f.endsWith("_test.go"))'
+      when: 'files.exists(f, glob(f, "internal/core/**"))'
       reason: "Touches the state machine, the approval gate or its guards"
+    - id: gate-support
+      tier: high
+      when: 'files.exists(f, glob(f, "internal/classify/**") || glob(f, "internal/config/**") || glob(f, "internal/workspace/**") || glob(f, "internal/diff/**") || glob(f, "cmd/firehose/*.go"))'
+      reason: "Touches classification, ceilings, path checks or CLI wiring"
     - id: sandbox
       tier: high
-      when: 'files.exists(f, glob(f, "internal/runner/claudecode/**") && !f.endsWith("_test.go"))'
+      when: 'files.exists(f, glob(f, "internal/runner/claudecode/**"))'
       reason: "Touches how agents are sandboxed and started"
     - id: forge
       tier: high
-      when: 'files.exists(f, glob(f, "internal/forge/**") && !f.endsWith("_test.go"))'
+      when: 'files.exists(f, glob(f, "internal/forge/**"))'
       reason: "Touches the code that posts, approves and merges"
     - id: prompts
       tier: high
-      when: 'files.exists(f, glob(f, "internal/roles/**") && !f.endsWith("_test.go"))'
+      when: 'files.exists(f, glob(f, "internal/roles/**"))'
       reason: "Touches agent prompts or result schemas"
+    - id: shipped
+      tier: high
+      when: 'files.exists(f, glob(f, "cmd/firehose/skills/**") || f == "cmd/firehose/starter.yml")'
+      reason: "Touches skills or the starter policy embedded in the binary"
     - id: release
       tier: high
       when: 'files.exists(f, f == "install.sh" || f == ".goreleaser.yaml")'
       reason: "Touches what users download and run"
+    - id: repo-meta
+      tier: high
+      when: 'files.exists(f, glob(f, ".github/**") || f == "CODEOWNERS")'
+      reason: "Touches repository governance"
     - id: deps
       tier: medium
       when: 'diff.dependencies_changed'
@@ -40,19 +54,21 @@ classifier:
       tier: medium
       when: 'diff.lines_changed > 400'
       reason: "More than 400 changed lines"
-    - id: code
+    # Everything that is not plain documentation is at least medium, so a new
+    # kind of file is never approvable by default.
+    - id: not-docs
       tier: medium
-      when: 'files.exists(f, f.endsWith(".go") && !f.endsWith("_test.go"))'
-      reason: "Changes Go code"
+      when: 'files.exists(f, !(f.endsWith(".md") || f == "LICENSE"))'
+      reason: "Changes something other than documentation"
     - id: default
       tier: low
       when: 'true'
-      reason: "Docs, tests or skills only"
+      reason: "Documentation only"
   agent_pass: true
 
 agents:
   default: { runner: claude-code }
-  reviewer: { by_tier: { high: { effort: high } } }
+  reviewer: { by_tier: { high: { effort: high }, critical: { effort: high } } }
   steward:
     max_edit_rounds: 3
     paths:

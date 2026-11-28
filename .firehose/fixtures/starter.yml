@@ -1,0 +1,3 @@
+name: starter policy change
+files: [cmd/firehose/starter.yml]
+expect: { tier: high, fired: [shipped] }

@@ -1,0 +1,3 @@
+name: CODEOWNERS change
+files: [CODEOWNERS]
+expect: { tier: high, fired: [repo-meta] }

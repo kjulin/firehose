@@ -1,3 +1,3 @@
 name: CI workflow change
 files: [.github/workflows/ci.yml]
-expect: { tier: critical }
+expect: { tier: critical, fired: [firehose-protected-paths] }
