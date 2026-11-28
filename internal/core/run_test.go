@@ -685,3 +685,67 @@ func TestDryRunWritesNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestPolicyChangeIsChecked(t *testing.T) {
+	fixture := func(tier string) string {
+		return "name: small change\nfiles: [src/a.txt]\nexpect: {tier: " + tier + ", fired: [default]}\n"
+	}
+	propose := fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "ready", "commit_message": ""}}
+	for _, tc := range []struct {
+		name, policy, tier string
+		ok                 bool
+		summary, failure   string
+	}{
+		{"fixtures pass", testPolicy, "low", true, "all 1 rule fixtures pass", ""},
+		{"fixture fails", testPolicy, "high", false, "rule fixtures fail", "want tier high, got low"},
+		{"policy invalid", testPolicy + "classifier: {rules: [{id: x, tier: low, when: 'nope ==='}]}\n", "low", false, "is not valid", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, func(dir string) {
+				write(t, filepath.Join(dir, ".firehose.yml"), tc.policy+"\n# edited\n")
+				write(t, filepath.Join(dir, ".firehose/fixtures/small.yml"), fixture(tc.tier))
+				write(t, filepath.Join(dir, ".firehose/fixtures/notes.txt"), "not a fixture\n")
+			})
+			e.steward(propose)
+			out := e.mustRun(Escalated)
+			pc := e.state().Policy
+			if pc == nil || pc.OK != tc.ok || !strings.Contains(pc.Summary, tc.summary) {
+				t.Fatalf("policy check %+v", pc)
+			}
+			if tc.failure != "" && (len(pc.Failures) != 1 || !strings.Contains(pc.Failures[0], tc.failure)) {
+				t.Fatalf("failures %q", pc.Failures)
+			}
+			if blocked := strings.Contains(out.Reason, "does not pass its own checks"); blocked == tc.ok {
+				t.Fatalf("ok=%v but reason %q", tc.ok, out.Reason)
+			}
+			if len(e.forge.Approved) != 0 {
+				t.Fatal("approved a policy change")
+			}
+		})
+	}
+
+	// A change that leaves the policy alone is not checked.
+	e := newEnv(t, nil)
+	e.steward(propose)
+	e.mustRun(Merged)
+	if e.state().Policy != nil {
+		t.Fatalf("unexpected policy check: %+v", e.state().Policy)
+	}
+}
+
+func TestHeadline(t *testing.T) {
+	long := strings.Repeat("word ", 80)
+	for in, want := range map[string]string{
+		"steward: **Escalating: needs a human.**\n\nCI is green.\n- more": "steward: Escalating: needs a human.",
+		"\n\n## Blocked\nbecause": "Blocked",
+		"plain   reason":          "plain reason",
+		"":                        "",
+	} {
+		if got := headline(in); got != want {
+			t.Errorf("headline(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := headline(long); len([]rune(got)) > maxHeadline+1 || !strings.HasSuffix(got, "word…") {
+		t.Errorf("long headline %q", got)
+	}
+}

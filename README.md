@@ -167,7 +167,7 @@ Facts available to rules:
 | `author`, `labels`, `target_branch`, `draft` | Merge request metadata |
 | `glob(path, pattern)` | Function: `**`-style glob match |
 
-Rules fail safe: if no rule fires, or a rule fails to evaluate, the merge request gets the top tier. A change to `.firehose.yml`, `.firehose/` or a CI definition is always top tier, and the steward may never edit those paths.
+Rules fail safe: if no rule fires, or a rule fails to evaluate, the merge request gets the top tier. A change to `.firehose.yml`, `.firehose/` or a CI definition is always top tier, and the steward may never edit those paths. When a merge request changes the policy or its fixtures, firehose also validates the changed policy and runs its fixtures itself, reports the outcome, and blocks approval if they fail.
 
 Rule fixtures let you test the policy. Put files like this in `.firehose/fixtures/`:
 

@@ -174,6 +174,25 @@ func (r *Repo) ReadFile(ctx context.Context, rev, path string) ([]byte, error) {
 	return out, nil
 }
 
+// ListDir returns the paths of the files directly in dir at rev, relative to
+// the repository root and sorted. A missing dir gives an empty list.
+func (r *Repo) ListDir(ctx context.Context, rev, dir string) ([]string, error) {
+	if err := checkRev(rev); err != nil {
+		return nil, err
+	}
+	out, err := r.git().run(ctx, "ls-tree", "-z", "--name-only", rev, "--", strings.TrimSuffix(dir, "/")+"/")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for p := range strings.SplitSeq(string(out), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
 // Patch returns `git diff base head` as unified diff text. Output beyond
 // MaxPatchBytes is cut at a line boundary and replaced by a marker line.
 func (r *Repo) Patch(ctx context.Context, base, head string) ([]byte, error) {

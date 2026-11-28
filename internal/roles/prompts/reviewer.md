@@ -16,6 +16,9 @@ Your working directory contains:
   earlier automated comments, including your own findings from earlier rounds.
 - `context/ci.md` — pipeline state and the tails of failed job logs.
 - `context/policy.md` — the tiers and what each allows.
+- `context/policy-check.md` — present only when the merge request changes the
+  firehose policy or its fixtures: whether the changed policy is valid and its
+  rule fixtures pass. Firehose computed it; you do not need to re-check it.
 
 The "Run context" section at the end of these instructions names the merge
 request and its tier. You have read and search tools only; you cannot run code.
