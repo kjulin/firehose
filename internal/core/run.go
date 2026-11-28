@@ -152,6 +152,14 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 	if errors.Is(err, errSuperseded) || errors.Is(err, forge.ErrSHAMismatch) {
 		d.Events.Verbosef("firehose", "stopped: %v", err)
 		out.Result, out.Reason, err = Superseded, it.movedTo(out.SHA), nil
+		// Keep what the run learned for this commit: the agent cost counts
+		// towards the budget, and the status comment must not stay "In progress".
+		if it.st != nil && it.run != nil {
+			it.st.Superseded = true
+			if serr := it.save(); serr != nil {
+				d.Events.Verbosef("firehose", "could not record the superseded state: %v", serr)
+			}
+		}
 	}
 	if it.run != nil {
 		keep := d.KeepRun || err != nil
@@ -296,6 +304,7 @@ func (it *iteration) iterate() (Outcome, error) {
 	}
 	// A rerun on the same SHA redoes the steward and approver from scratch.
 	it.st.Steward, it.st.Approver, it.st.Result, it.st.Reason = nil, nil, "", ""
+	it.st.Superseded = false // it is the head again
 	it.st.Observe = it.observe
 	it.supersedeOlder(states)
 
@@ -651,7 +660,10 @@ func (it *iteration) approve(out Outcome, tier, mergeCeil string) (Outcome, erro
 			ev.Infof("merge", "merged %s (tier %s within merge ceiling %s)", short(head), tier, mergeCeil)
 			out.Result = Merged
 		case errors.Is(err, forge.ErrSHAMismatch):
-			return out, errSuperseded
+			// The approval is already on the merge request and cannot be
+			// withdrawn here, so this is not a clean Superseded.
+			ev.Infof("merge", "approved but not merged: %v", err)
+			return it.escalate(out, fmt.Sprintf("approved %s, then the head moved before the merge; the approval is still on the merge request", short(head)))
 		default:
 			ev.Infof("merge", "approved but not merged: %v", err)
 			out.Reason = "merge failed: " + oneLine(err.Error())
@@ -840,6 +852,7 @@ func (it *iteration) waitCI() (forge.CIStatus, error) {
 			return ci, err
 		}
 		if live.HeadSHA != head {
+			it.newHead = live.HeadSHA
 			return ci, errSuperseded
 		}
 	}

@@ -37,6 +37,8 @@ type Forge struct {
 	Findings   []PostedFinding
 	Err        map[string]error // method name -> error to return, e.g. "Approve"
 	OnCIStatus func(n int)      // called on each CIStatus call with the 1-based call count, before the status is read
+	OnApprove  func()           // called on each Approve call, before the head is checked
+	OnMerge    func()           // called on each Merge call, before the head is checked
 
 	mu      sync.Mutex
 	nextID  int
@@ -172,6 +174,9 @@ func (f *Forge) CIStatus(_ context.Context, _ forge.ChangeRef, sha string) (forg
 
 // Approve implements forge.Forge.
 func (f *Forge) Approve(_ context.Context, _ forge.ChangeRef, sha string) error {
+	if f.OnApprove != nil {
+		f.OnApprove() // unlocked so the hook may call SetHead and friends
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.Err["Approve"]; err != nil {
@@ -186,6 +191,9 @@ func (f *Forge) Approve(_ context.Context, _ forge.ChangeRef, sha string) error 
 
 // Merge implements forge.Forge. A successful merge sets the state to merged.
 func (f *Forge) Merge(_ context.Context, _ forge.ChangeRef, sha string) error {
+	if f.OnMerge != nil {
+		f.OnMerge() // unlocked so the hook may call SetHead and friends
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.Err["Merge"]; err != nil {

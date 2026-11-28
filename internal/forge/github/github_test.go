@@ -365,6 +365,16 @@ func TestApprove(t *testing.T) {
 			t.Error("the stale approval was not dismissed")
 		}
 	})
+	t.Run("stale approval cannot be dismissed", func(t *testing.T) {
+		g := newGH(t)
+		g.on("GET "+prAPI, seq(pr(sha), pr("bbbb")))
+		g.on("POST "+prAPI+"/reviews", reply(200, `{"id":99}`))
+		g.on("PUT "+prAPI+"/reviews/99/dismissals", reply(500, `{"message":"boom"}`))
+		err := g.Approve(ctx, ref, sha)
+		if err == nil || errors.Is(err, forge.ErrSHAMismatch) || !strings.Contains(err.Error(), "could not be dismissed") {
+			t.Errorf("err = %v", err)
+		}
+	})
 	t.Run("own pull request", func(t *testing.T) {
 		g := newGH(t)
 		g.on("GET "+prAPI, reply(200, pr(sha)))

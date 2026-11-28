@@ -339,7 +339,9 @@ func (c *Client) Approve(ctx context.Context, ref forge.ChangeRef, sha string) e
 		_, derr := c.do(ctx, http.MethodPut, prPath(ref)+"/reviews/"+strconv.FormatInt(rev.ID, 10)+"/dismissals", nil,
 			map[string]string{"message": "The pull request changed while it was being approved.", "event": "DISMISS"}, nil)
 		if derr != nil {
-			return fmt.Errorf("github: approve: %w, and the stale approval could not be dismissed: %v", forge.ErrSHAMismatch, derr)
+			// Not forge.ErrSHAMismatch: the approval is still there, so the
+			// caller must not treat this as a clean refusal.
+			return fmt.Errorf("github: approve: head moved to %s and the stale approval of %s could not be dismissed: %w", after.Head.SHA, sha, derr)
 		}
 		return fmt.Errorf("github: approve: %w (head moved to %s; approval dismissed)", forge.ErrSHAMismatch, after.Head.SHA)
 	}
