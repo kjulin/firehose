@@ -145,9 +145,14 @@ func (pc *PolicyCheck) render() string {
 // maxHeadline is the longest reason shown on the result line.
 const maxHeadline = 200
 
-// emphasis matches markdown bold and code spans that wrap text. Underscores
-// are left alone: they are far more often part of a file name.
-var emphasis = regexp.MustCompile("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
+// bold matches a markdown bold span: the opening mark starts a word and the
+// closing mark ends one. A glob such as dir/** inside the span, or on its
+// own, is not a mark. code matches a code span. Underscores are left alone:
+// they are far more often part of a file name.
+var (
+	bold = regexp.MustCompile(`(^|[\s(])\*\*(\S.*?)\*\*($|[\s.,;:)!?])`)
+	code = regexp.MustCompile("`([^`]+)`")
+)
 
 // headline reduces a reason, which may be an agent's multi-paragraph
 // markdown, to one plain line: its first line that has text once heading,
@@ -155,7 +160,7 @@ var emphasis = regexp.MustCompile("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
 func headline(s string) string {
 	for l := range strings.SplitSeq(s, "\n") {
 		l = strings.TrimLeft(strings.Join(strings.Fields(l), " "), "#> ")
-		l = strings.TrimSpace(emphasis.ReplaceAllString(l, "$1$2"))
+		l = strings.TrimSpace(code.ReplaceAllString(bold.ReplaceAllString(l, "$1$2$3"), "$1"))
 		if strings.ContainsFunc(l, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 			return clip(l, maxHeadline)
 		}

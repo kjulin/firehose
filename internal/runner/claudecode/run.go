@@ -54,19 +54,19 @@ func (d *Driver) env() []string {
 	return out
 }
 
-// cacheEnv points the caches of common build tools at dir. The cache lives
-// for one agent run only: a cache shared between runs would let one merge
-// request plant build results that a later run trusts. Download caches that
-// are only read, such as Go's module cache, stay where they are.
+// cacheEnv points the build-result caches of common tools at dir. The cache
+// lives for one agent run only: a cache shared between runs would let one
+// merge request plant build results that a later run trusts.
+//
+// Only caches of derived results are moved. Download caches (Go's module
+// cache, npm, pip, everything else under ~/.cache) stay where they are,
+// readable but not writable, so what is already on the machine remains
+// usable; XDG_CACHE_HOME is therefore left alone. None of these variables
+// means anything to the claude process itself, which also receives them.
 func cacheEnv(dir string) []string {
 	return []string{
-		"XDG_CACHE_HOME=" + dir,
 		"GOCACHE=" + filepath.Join(dir, "go-build"),
 		"GOLANGCI_LINT_CACHE=" + filepath.Join(dir, "golangci-lint"),
-		"npm_config_cache=" + filepath.Join(dir, "npm"),
-		"YARN_CACHE_FOLDER=" + filepath.Join(dir, "yarn"),
-		"PIP_CACHE_DIR=" + filepath.Join(dir, "pip"),
-		"UV_CACHE_DIR=" + filepath.Join(dir, "uv"),
 		"RUFF_CACHE_DIR=" + filepath.Join(dir, "ruff"),
 		"MYPY_CACHE_DIR=" + filepath.Join(dir, "mypy"),
 	}
@@ -95,8 +95,8 @@ func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activ
 		defer os.RemoveAll(tmp)
 		env = append(env, "CLAUDE_CODE_TMPDIR="+tmp)
 
-		// Build tools keep caches under the home directory, which is
-		// read-only in the sandbox, so they could not build or test at all.
+		// Build tools keep their result caches under the home directory,
+		// which is read-only in the sandbox, so a Go build could not run.
 		cache := filepath.Join(tmp, "cache")
 		if err := os.Mkdir(cache, 0o700); err != nil {
 			return runner.Result{}, fmt.Errorf("claude-code: %w", err)

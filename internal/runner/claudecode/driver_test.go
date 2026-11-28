@@ -282,6 +282,8 @@ cat > "$FAKE_OUT/stdin"
 pwd > "$FAKE_OUT/cwd"
 for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_OUT/args"
 echo "${FAKE_NAMED-unset}|${FAKE_VALUED-unset}|${FAKE_KEPT-unset}|${CLAUDE_CODE_MESSAGING_TOKEN-unset}" > "$FAKE_OUT/env"
+echo "${GOCACHE-unset}|${CLAUDE_CODE_TMPDIR-unset}|${XDG_CACHE_HOME-unset}" > "$FAKE_OUT/cache"
+[ -d "${GOCACHE%/*}" ] && echo yes > "$FAKE_OUT/cache-exists"
 if [ -n "$FAKE_HANG" ]; then
   trap '' TERM
   sleep 300 &
@@ -622,5 +624,52 @@ func TestScratchPaths(t *testing.T) {
 		if _, v, _ := strings.Cut(kv, "="); !strings.HasPrefix(v, "/tmp/fh/cache") {
 			t.Errorf("%s points outside the cache directory", kv)
 		}
+	}
+}
+
+// Run gives a sandboxed agent a cache directory inside its private temp
+// directory, allows sandboxed writes to it, and removes it afterwards. A
+// read-only agent gets none.
+func TestRunBuildCache(t *testing.T) {
+	bin, out := fakeClaude(t)
+	t.Setenv("GOCACHE", "/home/u/.cache/go-build")
+	t.Setenv("XDG_CACHE_HOME", "/home/u/.cache")
+	d := New(bin)
+	d.probe = func() (bool, string) { return true, "stub" }
+	dir := t.TempDir()
+
+	transcript(t, initFull, resultOK)
+	if _, err := d.Run(context.Background(), runner.Task{
+		Role: runner.RoleSteward, Dir: dir, Schema: schema, Access: runner.SandboxedFull,
+		Sandbox: runner.SandboxPolicy{WritePaths: []string{filepath.Join(dir, "repo")}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(strings.TrimSpace(read(t, filepath.Join(out, "cache"))), "|")
+	gocache, tmp, xdg := parts[0], parts[1], parts[2]
+	cache := filepath.Dir(gocache)
+	if tmp == "unset" || cache != filepath.Join(tmp, "cache") {
+		t.Errorf("GOCACHE = %q, want it under %q/cache", gocache, tmp)
+	}
+	if xdg != "/home/u/.cache" {
+		t.Errorf("XDG_CACHE_HOME = %q, must be left alone", xdg)
+	}
+	if !exists(filepath.Join(out, "cache-exists")) {
+		t.Error("the cache directory did not exist while the agent ran")
+	}
+	if exists(tmp) {
+		t.Errorf("%s was not removed after the run", tmp)
+	}
+	s := parseSettings(t, strings.Split(strings.TrimSpace(read(t, filepath.Join(out, "args"))), "\n"))
+	if want := []string{filepath.Join(dir, "repo"), cache}; !slices.Equal(s.Sandbox.Filesystem.AllowWrite, want) {
+		t.Errorf("allowWrite = %q, want %q", s.Sandbox.Filesystem.AllowWrite, want)
+	}
+
+	transcript(t, initRO, resultOK)
+	if _, err := d.Run(context.Background(), runner.Task{Role: runner.RoleReviewer, Dir: dir, Schema: schema}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(read(t, filepath.Join(out, "cache"))); got != "/home/u/.cache/go-build|unset|/home/u/.cache" {
+		t.Errorf("read-only agent: cache env = %q, want it untouched", got)
 	}
 }
