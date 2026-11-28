@@ -118,7 +118,11 @@ func tools(a runner.Access) []string {
 // SandboxedFull adds Bash, Edit and Write: Bash runs only inside the built-in
 // sandbox built from Task.Sandbox, Edit and Write only under WritePaths. Dir
 // itself and a private temp dir are always writable by sandboxed commands.
-func (d *Driver) Args(t runner.Task) ([]string, error) {
+func (d *Driver) Args(t runner.Task) ([]string, error) { return d.args(t, nil) }
+
+// args is Args with scratch: extra directories sandboxed commands may write
+// to, which the file tools get no access to.
+func (d *Driver) args(t runner.Task, scratch []string) ([]string, error) {
 	if t.Access != runner.ReadOnly && t.Access != runner.SandboxedFull {
 		return nil, fmt.Errorf("claude-code: unknown access profile %d", t.Access)
 	}
@@ -135,7 +139,7 @@ func (d *Driver) Args(t runner.Task) ([]string, error) {
 	if t.Budget < 0 {
 		return nil, fmt.Errorf("claude-code: negative budget %v", t.Budget)
 	}
-	settings, addDirs, err := d.settings(t)
+	settings, addDirs, err := d.settings(t, scratch)
 	if err != nil {
 		return nil, err
 	}
@@ -176,9 +180,9 @@ func (d *Driver) Args(t runner.Task) ([]string, error) {
 
 // settings returns the --settings JSON for a task and the write paths outside
 // t.Dir, which have to be added as working directories for the file tools.
-func (d *Driver) settings(t runner.Task) (string, []string, error) {
+func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, error) {
 	p := t.Sandbox
-	for _, path := range slices.Concat(p.WritePaths, p.DenyRead) {
+	for _, path := range slices.Concat(p.WritePaths, p.DenyRead, scratch) {
 		if err := checkPath(path); err != nil {
 			return "", nil, err
 		}
@@ -239,7 +243,7 @@ func (d *Driver) settings(t runner.Task) (string, []string, error) {
 			"autoAllowBashIfSandboxed": true,
 			"excludedCommands":         []string{},
 			"filesystem": map[string]any{
-				"allowWrite": orEmpty(p.WritePaths),
+				"allowWrite": orEmpty(slices.Concat(p.WritePaths, scratch)),
 				"denyRead":   orEmpty(denyRead),
 			},
 			"network":     network,

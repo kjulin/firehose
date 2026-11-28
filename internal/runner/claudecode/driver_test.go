@@ -595,3 +595,32 @@ func TestCheck(t *testing.T) {
 		t.Errorf("name = %q", d.Name())
 	}
 }
+
+// A scratch directory is writable for sandboxed commands only: no edit rule
+// and no extra working directory for the file tools.
+func TestScratchPaths(t *testing.T) {
+	d := New("claude")
+	task := runner.Task{
+		Role: runner.RoleSteward, Dir: "/work/run", Schema: schema, Access: runner.SandboxedFull,
+		Sandbox: runner.SandboxPolicy{WritePaths: []string{"/work/run/repo"}},
+	}
+	argv, err := d.args(task, []string{"/tmp/fh/cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := parseSettings(t, argv)
+	if want := []string{"/work/run/repo", "/tmp/fh/cache"}; !slices.Equal(s.Sandbox.Filesystem.AllowWrite, want) {
+		t.Errorf("allowWrite = %q, want %q", s.Sandbox.Filesystem.AllowWrite, want)
+	}
+	if strings.Contains(strings.Join(s.Permissions.Allow, " "), "cache") || slices.Contains(argv, "--add-dir") {
+		t.Errorf("scratch path leaked to the file tools: allow %q, argv %q", s.Permissions.Allow, argv)
+	}
+	if _, err := d.args(task, []string{"/tmp/fh/ca*che"}); err == nil {
+		t.Error("a scratch path with pattern characters must be rejected")
+	}
+	for _, kv := range cacheEnv("/tmp/fh/cache") {
+		if _, v, _ := strings.Cut(kv, "="); !strings.HasPrefix(v, "/tmp/fh/cache") {
+			t.Errorf("%s points outside the cache directory", kv)
+		}
+	}
+}

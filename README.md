@@ -209,7 +209,7 @@ An unresolved review thread opened by a person blocks approval. So does draft st
 - **Only firehose holds the forge token.** Agents get files to read and return a structured result. Firehose itself posts, commits, pushes, approves and merges.
 - **Everything is pinned to a commit.** Approval and merge are sent with the expected commit, so the forge refuses them if someone pushed in between. A push is a compare-and-swap on the branch.
 - **The reviewer, classifier and approver are read-only.** They have no shell, no web access and no edit tools.
-- **The steward runs in Claude Code's sandbox.** It can write only inside the checkout, cannot read credential locations, and can reach only the hosts on `sandbox.network_allow`. The forge host is never allowed, so a stolen token could not be used.
+- **The steward runs in Claude Code's sandbox.** It can write only inside the checkout and a build cache that is empty at the start of each run, cannot read credential locations, and can reach only the hosts on `sandbox.network_allow`. The forge host is never allowed, so a stolen token could not be used.
 - **The checkout is treated as hostile.** Project-level Claude Code configuration in the merge request (hooks, MCP servers, `CLAUDE.md`) is not loaded.
 - **Nothing containing the token leaves.** Firehose refuses to post a comment or push a diff that contains the forge token, in plain or encoded form.
 - **State lives on the merge request**, in comments by the firehose identity. Comments by anyone else are never read as state.

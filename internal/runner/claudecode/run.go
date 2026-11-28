@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -53,19 +54,34 @@ func (d *Driver) env() []string {
 	return out
 }
 
+// cacheEnv points the caches of common build tools at dir. The cache lives
+// for one agent run only: a cache shared between runs would let one merge
+// request plant build results that a later run trusts. Download caches that
+// are only read, such as Go's module cache, stay where they are.
+func cacheEnv(dir string) []string {
+	return []string{
+		"XDG_CACHE_HOME=" + dir,
+		"GOCACHE=" + filepath.Join(dir, "go-build"),
+		"GOLANGCI_LINT_CACHE=" + filepath.Join(dir, "golangci-lint"),
+		"npm_config_cache=" + filepath.Join(dir, "npm"),
+		"YARN_CACHE_FOLDER=" + filepath.Join(dir, "yarn"),
+		"PIP_CACHE_DIR=" + filepath.Join(dir, "pip"),
+		"UV_CACHE_DIR=" + filepath.Join(dir, "uv"),
+		"RUFF_CACHE_DIR=" + filepath.Join(dir, "ruff"),
+		"MYPY_CACHE_DIR=" + filepath.Join(dir, "mypy"),
+	}
+}
+
 // Run implements runner.Runner. On an error that came with a result event
 // (budget, agent error, no structured output) the returned Result still
 // carries the usage.
 func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activity) (runner.Result, error) {
-	argv, err := d.Args(t)
-	if err != nil {
-		return runner.Result{}, err
-	}
 	bin, err := exec.LookPath(d.Bin)
 	if err != nil {
 		return runner.Result{}, fmt.Errorf("%w: %q: %v", ErrNotFound, d.Bin, err)
 	}
 	env := d.env()
+	var scratch []string
 	if t.Access == runner.SandboxedFull {
 		if ok, detail := d.sandboxProbe(); !ok {
 			return runner.Result{}, fmt.Errorf("%w: %s", ErrSandbox, detail)
@@ -78,6 +94,19 @@ func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activ
 		}
 		defer os.RemoveAll(tmp)
 		env = append(env, "CLAUDE_CODE_TMPDIR="+tmp)
+
+		// Build tools keep caches under the home directory, which is
+		// read-only in the sandbox, so they could not build or test at all.
+		cache := filepath.Join(tmp, "cache")
+		if err := os.Mkdir(cache, 0o700); err != nil {
+			return runner.Result{}, fmt.Errorf("claude-code: %w", err)
+		}
+		scratch = append(scratch, cache)
+		env = append(env, cacheEnv(cache)...)
+	}
+	argv, err := d.args(t, scratch)
+	if err != nil {
+		return runner.Result{}, err
 	}
 
 	var logw io.Writer = io.Discard

@@ -82,6 +82,12 @@ escalate. Do not propose again without a change.
 - Reproduce before you fix when you can: run the failing test or command in the
   shell. After the fix, run the relevant tests again. If you cannot run them
   (missing tools, no network), say so in the summary; do not claim they pass.
+- Build caches are already set up: the usual cache variables (`GOCACHE`,
+  `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR` and similar) point to a
+  writable directory that is empty at the start of the run. Run the project's
+  build and test commands as they are; do not set cache variables yourself.
+  Dependencies that are not already downloaded on this machine can only be
+  fetched from the hosts the sandbox allows.
 - Do not run `git commit`, `git push`, `git rebase`, `git reset` or anything
   else that changes history or the index. Leave your edits in the working tree
   under `repo/`. The harness commits exactly what it finds changed there.
