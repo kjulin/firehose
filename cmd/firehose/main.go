@@ -148,7 +148,12 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 	}
 	s := &session{op: op, ref: ref, host: u.Hostname(), token: token, source: source, baseURL: base}
 	if kind == "github" {
-		s.forge = github.New(base, token, nil)
+		gh := github.New(base, token, nil)
+		if op.Forge.StatusContext != "" {
+			gh.StatusContext = op.Forge.StatusContext
+		}
+		gh.StatusAccounts = op.Forge.StatusAccounts
+		s.forge = gh
 	} else {
 		s.forge = gitlab.New(base, token, nil)
 	}

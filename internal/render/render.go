@@ -175,13 +175,45 @@ func fold(b *strings.Builder, title, body string) {
 	}
 	// Text from an agent must not be able to close the section early, nor to
 	// open one that it leaves unclosed.
-	body = sectionTag.ReplaceAllString(body, "&lt;${1}")
+	body = closeFence(sectionTag.ReplaceAllString(body, "&lt;${1}"))
 	fmt.Fprintf(b, "<details><summary>%s</summary>\n\n%s\n\n</details>\n\n", title, body)
 }
 
 // sectionTag matches the start of a details or summary tag, opening or
 // closing, in any case and with the white space HTML allows.
 var sectionTag = regexp.MustCompile(`(?i)<(/?\s*(?:details|summary)\b)`)
+
+// fence matches a line that opens or closes a fenced code block.
+var fence = regexp.MustCompile("^( {0,3})(`{3,}|~{3,})(.*)$")
+
+// closeFence closes a fenced code block that body leaves open. Inside an open
+// fence the closing tag of the section would be shown as code, and every
+// section after it would be swallowed.
+func closeFence(body string) string {
+	open := ""   // the run of backticks or tildes that opened the current block
+	indent := "" // the indentation of that run
+	for _, l := range strings.Split(body, "\n") {
+		m := fence.FindStringSubmatch(l)
+		switch {
+		case m == nil:
+		case open == "":
+			// A backtick fence cannot have a backtick after it: such a line
+			// is inline code.
+			if m[2][0] == '`' && strings.Contains(m[3], "`") {
+				continue
+			}
+			indent, open = m[1], m[2]
+		case m[2][0] == open[0] && len(m[2]) >= len(open) && strings.TrimSpace(m[3]) == "":
+			open = ""
+		}
+	}
+	if open == "" {
+		return body
+	}
+	// With the indentation of the opener, so that the closer of a block in a
+	// list item stays in that item and does not open a block after it.
+	return body + "\n" + indent + open
+}
 
 func bullets(items []string) string {
 	var b strings.Builder

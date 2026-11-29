@@ -35,6 +35,14 @@ type Client struct {
 	http                      *http.Client
 	backoff                   time.Duration // first retry delay, doubled on each retry
 
+	// StatusContext names firehose's own commit status: SetStatus writes it
+	// and CIStatus leaves it out. New sets "firehose".
+	StatusContext string
+	// StatusAccounts are further accounts whose status under StatusContext
+	// is firehose's own, besides the account of the token: the accounts
+	// firehose runs under elsewhere on the same repository.
+	StatusAccounts []string
+
 	mu   sync.Mutex
 	self string
 }
@@ -47,7 +55,7 @@ func New(baseURL, token string, httpClient *http.Client) *Client {
 		httpClient = &http.Client{Timeout: 60 * time.Second, CheckRedirect: checkRedirect}
 	}
 	base := strings.TrimRight(baseURL, "/")
-	c := &Client{base: base, api: base + "/api/v3", graphql: base + "/api/graphql", token: token, http: httpClient, backoff: 500 * time.Millisecond}
+	c := &Client{base: base, api: base + "/api/v3", graphql: base + "/api/graphql", token: token, http: httpClient, backoff: 500 * time.Millisecond, StatusContext: "firehose"}
 	if u, err := url.Parse(base); err == nil && strings.EqualFold(u.Host, "github.com") {
 		c.api, c.graphql = "https://api.github.com", "https://api.github.com/graphql"
 	}

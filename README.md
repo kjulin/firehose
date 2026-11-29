@@ -100,6 +100,12 @@ To see what firehose would do without anyone else noticing, add `--dry-run`: not
 
 Firehose starts in **observe mode**: it posts its classification, review and verdicts, but never pushes, approves or merges. Switch that off in the operator config once you trust it.
 
+## Where to see it on the merge request
+
+- **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI.
+- **In one comment per commit:** the result, the reason and a line of facts, with the details folded.
+- **In review threads:** one per finding.
+
 ## Logs
 
 Every run keeps its logs in `~/.local/state/firehose/logs/<project>_<MR number>/<start time>/` (under `state_dir` if you set one). The path is printed at the start of the run.
@@ -186,6 +192,8 @@ Optional, at `~/.config/firehose/config.yml` or `$FIREHOSE_CONFIG`. It belongs t
 observe: false                      # default true
 forge:
   token_env: FIREHOSE_GITLAB_TOKEN  # default; FIREHOSE_GITHUB_TOKEN for GitHub. Or token_command: 'pass show firehose'
+  status_context: firehose          # name of firehose's line in the checks of a commit (GitHub)
+  status_accounts: [firehose-bot]   # other accounts whose line of that name is firehose's, not CI; default: only the token's account
 limits:
   max_approve_tier: medium
   max_merge_tier: low
@@ -231,10 +239,11 @@ A fine-grained personal access token for the repository needs these repository p
 | Pull requests | Read and write | Reading the pull request, comments and reviews; findings; approving |
 | Contents | Read and write | Cloning, pushing fixes, merging |
 | Issues | Read and write | The status comment |
-| Checks, Commit statuses | Read | CI state |
+| Checks | Read | CI state |
+| Commit statuses | Read and write | CI state; firehose's own line in the checks |
 | Actions | Read | Logs of failed jobs (optional) |
 
-For a dry run, read access to all of them is enough.
+For a dry run, read access to all of them is enough. A dry run under another account than the one firehose usually runs as must name that account in `forge.status_accounts` of the operator config. Otherwise the line that account left on the commit counts as CI: "waiting for a person" as CI that never finishes, "the run failed" as red CI. The same holds for any run whose token cannot write commit statuses.
 
 A classic personal access token with the `repo` scope works as well. That is what has been tried with a bot account that is a collaborator on a repository owned by a personal account.
 
