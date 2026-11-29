@@ -366,17 +366,34 @@ func TestWaitsForCIThenRunsSteward(t *testing.T) {
 	}
 }
 
+const movedHead = "ffffffffffffffffffffffffffffffffffffffff"
+
+// superseded runs one iteration and checks that it ended as a clean
+// SUPERSEDED result that names both commits and left nothing behind.
+func (e *env) superseded(to string) Outcome {
+	e.t.Helper()
+	out := e.mustRun(Superseded)
+	if out.ExitCode() != 10 || out.Observe || out.SHA != e.head || out.RunDir != "" {
+		e.t.Fatalf("outcome = %+v", out)
+	}
+	if want := "the head moved from " + short(e.head) + " to " + short(to) + "; run again"; out.Reason != want {
+		e.t.Fatalf("reason = %q, want %q", out.Reason, want)
+	}
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		e.t.Fatal("approved or merged a stale commit")
+	}
+	return out
+}
+
 func TestSupersededWhileWaitingForCI(t *testing.T) {
 	e := newEnv(t, nil)
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
 	e.forge.OnCIStatus = func(n int) {
 		if n == 2 {
-			e.forge.SetHead("ffffffffffffffffffffffffffffffffffffffff")
+			e.forge.SetHead(movedHead)
 		}
 	}
-	if _, err := e.run(); !errors.Is(err, ErrSuperseded) {
-		t.Fatalf("err = %v", err)
-	}
+	e.superseded(movedHead)
 	if e.calls(runner.RoleSteward) != 0 {
 		t.Fatal("steward ran on a superseded commit")
 	}
@@ -386,13 +403,161 @@ func TestApproveRefusedWhenHeadMovesAtTheLastMoment(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
 		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false},
-		Do:     func(runner.Task) error { e.forge.SetHead("ffffffffffffffffffffffffffffffffffffffff"); return nil },
+		Do:     func(runner.Task) error { e.forge.SetHead(movedHead); return nil },
 	}}
-	if _, err := e.run(); !errors.Is(err, ErrSuperseded) {
-		t.Fatalf("err = %v", err)
+	e.superseded(movedHead)
+}
+
+// The forge refuses a finding for a commit that is no longer the head. That
+// ends the run as superseded, not as an error.
+func TestSupersededWhilePostingFindings(t *testing.T) {
+	e := newEnv(t, nil)
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
+		Output: map[string]any{"summary": "one issue", "findings": []any{
+			map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
+		}},
+		Do: func(runner.Task) error { e.forge.SetHead(movedHead); return nil },
+	}}
+	e.superseded(movedHead)
+	if len(e.forge.Findings) != 0 {
+		t.Fatalf("findings posted for a stale commit: %+v", e.forge.Findings)
 	}
-	if len(e.forge.Approved) != 0 {
-		t.Fatal("approved a stale commit")
+	if e.calls(runner.RoleSteward) != 0 {
+		t.Fatal("steward ran on a superseded commit")
+	}
+
+	// The commit is the head again. Its threads were never posted, so the
+	// review must not count as done.
+	e.forge.SetHead(e.head)
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
+		Output: map[string]any{"summary": "one issue", "findings": []any{
+			map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
+		}},
+	}}
+	if _, err := e.run(); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.forge.Findings) != 1 {
+		t.Fatalf("findings after the rerun: %+v", e.forge.Findings)
+	}
+}
+
+// A superseded run records what it knows: the reviewer's cost counts towards
+// the budget and the status comment does not stay "In progress".
+func TestSupersededRunSavesItsState(t *testing.T) {
+	e := newEnv(t, nil)
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
+		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Usage:  runner.Usage{CostUSD: 0.5},
+	}}
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
+	e.forge.OnCIStatus = func(n int) {
+		if n == 2 {
+			e.forge.SetHead(movedHead)
+		}
+	}
+	e.superseded(movedHead)
+	st := loadStates(e.forge.Comments, e.forge.SelfName)[e.head]
+	if st == nil || !st.Superseded || st.CostUSD != 0.5 || st.Result != Superseded {
+		t.Fatalf("state = %+v", st)
+	}
+	if body := e.forge.Comments[0].Body; !strings.Contains(body, "superseded by a newer commit") || strings.Contains(body, "In progress") {
+		t.Fatalf("status comment:\n%s", body)
+	}
+}
+
+// Someone pushes while the steward works on a fix. The push of the fix is
+// refused and the branch stays as they left it.
+func TestSupersededWhenTheFixCannotBePushed(t *testing.T) {
+	e := newEnv(t, nil)
+	write(t, filepath.Join(e.seed, "src/b.txt"), "theirs\n")
+	git(t, e.seed, "add", "-A")
+	git(t, e.seed, "commit", "-m", "theirs")
+	theirs := git(t, e.seed, "rev-parse", "HEAD")
+	fix := fixResponse(t, "src/a.txt", "one\ntwo\nthree\n")
+	edit := fix.Do
+	fix.Do = func(task runner.Task) error {
+		git(t, e.seed, "push", e.remote, "feature")
+		e.forge.SetHead(theirs)
+		return edit(task)
+	}
+	e.steward(fix)
+	e.superseded(theirs)
+	if got := git(t, e.remote, "rev-parse", "refs/heads/feature"); got != theirs {
+		t.Fatalf("remote head %s, want %s", got, theirs)
+	}
+}
+
+// The forge refuses the approval because the head moved after the last check.
+func TestSupersededWhenTheForgeRefusesTheApproval(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.OnApprove = func() { e.forge.SetHead(movedHead) }
+	e.superseded(movedHead)
+}
+
+// An approval that failed for another reason is an error, not a moved head.
+func TestFailedApprovalIsNotSuperseded(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = errors.New("head moved and the stale approval could not be dismissed")
+	out, err := e.run()
+	if err == nil || out.Result == Superseded || out.RunDir == "" {
+		t.Fatalf("outcome = %+v, err = %v", out, err)
+	}
+}
+
+// The head moves between the approval and the merge. The approval is on the
+// merge request, so the run must not end as a clean "run again".
+func TestHeadMovingAfterTheApprovalEscalates(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.OnMerge = func() { e.forge.SetHead(movedHead) }
+	out := e.mustRun(Escalated)
+	if out.ExitCode() != 20 || !strings.Contains(out.Reason, "the approval is still on the merge request") {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if len(e.forge.Approved) != 1 || len(e.forge.Merged) != 0 {
+		t.Fatalf("approved %v merged %v", e.forge.Approved, e.forge.Merged)
+	}
+}
+
+// Right after a push the forge's API may still report the previous head. The
+// fetched branch shows it, and no agent runs.
+func TestSupersededWhenTheForgeLagsBehindTheBranch(t *testing.T) {
+	e := newEnv(t, nil)
+	write(t, filepath.Join(e.seed, "src/a.txt"), "one\ntwo\nthree\n")
+	git(t, e.seed, "commit", "-am", "newer")
+	newer := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", e.remote, "feature")
+
+	e.superseded(newer)
+	if e.calls(runner.RoleReviewer) != 0 {
+		t.Fatal("reviewer ran on a stale head")
+	}
+	if len(e.forge.Comments) != 0 {
+		t.Fatalf("commented on a stale head: %+v", e.forge.Comments)
+	}
+
+	// Once the forge has caught up, the same command runs normally.
+	e.forge.SetHead(newer)
+	e.forge.CI[newer] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+}
+
+// The author amends and force-pushes, and the forge still reports the old
+// head. A mirror that never fetched the old head does not have it; that is
+// still a stale head, not an error.
+func TestSupersededWhenTheForgeLagsBehindAForcePush(t *testing.T) {
+	e := newEnv(t, nil)
+	write(t, filepath.Join(e.seed, "src/a.txt"), "one\ntwo, amended\n")
+	git(t, e.seed, "commit", "-a", "--amend", "-m", "change, amended")
+	amended := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", "--force", e.remote, "feature")
+
+	e.superseded(amended)
+	if e.calls(runner.RoleReviewer) != 0 {
+		t.Fatal("reviewer ran on a stale head")
+	}
+	if len(e.forge.Comments) != 0 {
+		t.Fatalf("commented on a stale head: %+v", e.forge.Comments)
 	}
 }
 

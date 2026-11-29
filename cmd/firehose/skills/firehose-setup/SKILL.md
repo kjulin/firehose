@@ -84,7 +84,7 @@ Common to every runner, and the user's to do or approve:
 3. **Stay in observe mode first.** It is the default: firehose posts its classification, review and verdicts, but never pushes, approves or merges. Switch to `observe: false` in the operator config only when the user has seen enough runs to trust it.
 4. **Opt merge requests in**, if the policy uses a label: add it to the ones firehose should handle.
 
-Then, for a manual runner: the command is `firehose run <URL>`, run again after each push. Exit code 10 means the steward pushed a fix and another iteration is due; 20 means it escalated to a human.
+Then, for a manual runner: the command is `firehose run <URL>`, run again after each push. Exit code 10 means another iteration is due, because the steward pushed a fix or the head commit changed during the run; 20 means it escalated to a human.
 
 For a watcher or CI job, follow `firehose watch --help` or the project README for this version.
 

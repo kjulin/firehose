@@ -164,8 +164,9 @@ func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Com
 		Long: `Run one iteration on a merge request: classify and review, wait for CI,
 then let the steward fix, propose approval or escalate.
 
-Exit codes: 0 approved, merged or skipped; 10 steward pushed a fix (run again);
-20 escalated to a human; 1 error.`,
+Exit codes: 0 approved, merged or skipped; 10 run again, because the steward
+pushed a fix or the head commit changed during the run; 20 escalated to a
+human; 1 error.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			ctx := cmd.Context()
