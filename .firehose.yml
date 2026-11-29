@@ -75,19 +75,17 @@ agents:
   default: { runner: claude-code, model: claude-opus-5-5 }
   reviewer: { by_tier: { high: { effort: high }, critical: { effort: high } } }
   steward:
-    max_edit_rounds: 3
+    max_edit_rounds: 1
     paths:
       deny:
         - 'internal/secrets/**'
         - 'internal/runner/claudecode/**'
         - 'install.sh'
         - '.goreleaser.yaml'
-  # Early days: firehose approves and merges everything up to high. Only the
-  # top tier (this file, its fixtures, everything under .github, CODEOWNERS,
-  # the installer and the release configuration) waits for a person.
+  # Firehose may approve at every tier and merges nothing: a person merges
+  # every pull request. No max_merge_tier means never merge.
   approver:
-    max_approve_tier: high
-    max_merge_tier: high
+    max_approve_tier: critical
     require: { ci_green: true }
 
 budget: { per_call_usd: 5, per_run_usd: 25 }
