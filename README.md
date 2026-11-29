@@ -236,6 +236,8 @@ A fine-grained personal access token for the repository needs these repository p
 
 For a dry run, read access to all of them is enough.
 
+A classic personal access token with the `repo` scope works as well. That is what has been tried with a bot account that is a collaborator on a repository owned by a personal account.
+
 GitHub accepts an approval for a commit that is no longer the head, so firehose checks the head before and after approving and dismisses its approval if the head moved in between. Turn on "Dismiss stale pull request approvals when new commits are pushed" in branch protection as well.
 
 ### Sandbox on Linux
@@ -250,7 +252,7 @@ The classifier, reviewer and approver are not affected.
 ## Known limits
 
 - Claude Code is the only agent runner. It sits behind an interface, with Codex planned.
-- GitHub: reading a pull request, its comments and checks has been tried against github.com. Posting, approving and merging are only tested against a scripted server so far. Merges use a merge commit.
+- GitHub: reading a pull request, posting the status comment and findings, and pushing steward fixes have been tried against github.com, with a separate bot account. Approving and merging are only tested against a scripted server so far. Merges use a merge commit.
 - GitHub: an installation token of a GitHub App cannot be used yet, because firehose asks the API who it is.
 - Merge requests from forks are skipped.
 - Merge conflicts are escalated; the steward does not rebase.
