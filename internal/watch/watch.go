@@ -165,7 +165,7 @@ func (l *loop) poll(ctx context.Context) {
 				<-l.slots
 				if err != nil && ctx.Err() == nil {
 					l.cfg.Log("%s: could not check: %v", name(ref), err)
-				l.fail()
+					l.fail()
 				}
 				continue
 			}
