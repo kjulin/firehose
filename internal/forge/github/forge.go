@@ -64,6 +64,21 @@ func (c *Client) getPR(ctx context.Context, ref forge.ChangeRef) (pullRequest, e
 	return pr, err
 }
 
+// ListOpen returns the open pull requests of the repository.
+func (c *Client) ListOpen(ctx context.Context, project string) ([]forge.ChangeRef, error) {
+	prs, err := list[struct {
+		Number int `json:"number"`
+	}](ctx, c, repoPath(project)+"/pulls", url.Values{"state": {"open"}})
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]forge.ChangeRef, 0, len(prs))
+	for _, p := range prs {
+		refs = append(refs, forge.ChangeRef{Project: project, IID: p.Number})
+	}
+	return refs, nil
+}
+
 // GetChange fetches the pull request.
 func (c *Client) GetChange(ctx context.Context, ref forge.ChangeRef) (forge.ChangeRequest, error) {
 	pr, err := c.getPR(ctx, ref)
@@ -84,6 +99,9 @@ func (c *Client) GetChange(ctx context.Context, ref forge.ChangeRef) (forge.Chan
 		State:         forge.StateClosed,
 		HasConflicts:  pr.Mergeable != nil && !*pr.Mergeable,
 	}
+	// GitHub answers null while it computes this again, which it starts when
+	// either branch moves. Only an open pull request has an answer pending.
+	cr.ConflictsUnknown = pr.Mergeable == nil && pr.State == "open"
 	switch {
 	case pr.Merged:
 		cr.State = forge.StateMerged

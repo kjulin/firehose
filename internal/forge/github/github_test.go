@@ -144,6 +144,29 @@ func TestParseURL(t *testing.T) {
 	}
 }
 
+func TestListOpen(t *testing.T) {
+	g := newGH(t)
+	g.on("GET "+repo+"/pulls", func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("state") != "open" || q.Get("per_page") != "100" {
+			t.Errorf("query = %v", q)
+		}
+		io.WriteString(w, `[{"number":12,"state":"open"},{"number":3,"state":"open"}]`)
+	})
+	refs, err := g.ListOpen(ctx, "o/r")
+	want := []forge.ChangeRef{{Project: "o/r", IID: 12}, {Project: "o/r", IID: 3}}
+	if err != nil || !slices.Equal(refs, want) {
+		t.Fatalf("got %v, %v", refs, err)
+	}
+	g.on("GET "+repo+"/pulls", reply(200, `[]`))
+	if refs, err := g.ListOpen(ctx, "o/r"); err != nil || len(refs) != 0 {
+		t.Fatalf("empty: got %v, %v", refs, err)
+	}
+	g.on("GET "+repo+"/pulls", reply(404, `{"message":"Not Found"}`))
+	if _, err := g.ListOpen(ctx, "o/r"); err == nil {
+		t.Fatal("404: expected an error")
+	}
+}
+
 func TestGetChange(t *testing.T) {
 	g := newGH(t)
 	g.on("GET "+prAPI, reply(200, pr(sha)))
@@ -160,8 +183,16 @@ func TestGetChange(t *testing.T) {
 
 	g.on("GET "+prAPI, reply(200, `{"state":"closed","merged":true,"mergeable":null,"head":{"sha":"b","repo":{"full_name":"fork/r"}},"base":{"ref":"main"}}`))
 	cr, _ = g.GetChange(ctx, ref)
-	if cr.State != forge.StateMerged || cr.HasConflicts || cr.SourceProject != "fork/r" {
+	if cr.State != forge.StateMerged || cr.HasConflicts || cr.ConflictsUnknown || cr.SourceProject != "fork/r" {
 		t.Errorf("merged fork: %+v", cr)
+	}
+
+	// While GitHub computes whether an open pull request can be merged, it
+	// answers null. That is "not known", not "no conflicts".
+	g.on("GET "+prAPI, reply(200, `{"state":"open","mergeable":null,"head":{"sha":"b"},"base":{"ref":"main"}}`))
+	cr, _ = g.GetChange(ctx, ref)
+	if cr.State != forge.StateOpen || cr.HasConflicts || !cr.ConflictsUnknown {
+		t.Errorf("mergeable null: %+v", cr)
 	}
 }
 

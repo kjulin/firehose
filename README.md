@@ -100,6 +100,32 @@ To see what firehose would do without anyone else noticing, add `--dry-run`: not
 
 Firehose starts in **observe mode**: it posts its classification, review and verdicts, but never pushes, approves or merges. Switch that off in the operator config once you trust it.
 
+## Watching repositories
+
+`firehose run` performs one iteration. To have every merge request handled without starting runs by hand, leave a watcher running on one machine:
+
+```
+firehose watch https://github.com/owner/repo https://gitlab.com/group/project
+```
+
+It polls the repositories once a minute and runs an iteration on each open merge request that is due:
+
+- firehose has not run on its head commit yet, or the last run there did not finish;
+- or something a person controls has changed since the last run: a push, a comment or review thread, a label, the title or description, draft or conflict state, the target branch;
+- or CI ended in a different state than the one the last run saw.
+
+Firehose records what each run saw on the merge request itself, so a restarted watcher does not start over. A merge to the target branch alone does not make the other merge requests due.
+
+| Setting | Flag | Operator config | Default |
+|---|---|---|---|
+| Repositories | arguments | `watch.repos` | none |
+| Time between polls | `--interval` | `watch.interval` | `1m` |
+| Iterations at once | `--parallel` | `watch.parallel` | `2` |
+
+A run that fails is tried again after 2 and then 8 minutes, three runs in all, and then left alone until the merge request changes. Stop the watcher with Ctrl-C or SIGTERM; running iterations are stopped with it. `--once` polls a single time, runs everything that is due and exits, which suits a cron job. The watcher keeps failed runs and skipped merge requests in memory only, so with `--once` every invocation looks again at the merge requests firehose skips and tries a failing run again, without a limit. The forge token is read once, when the watcher starts: it must stay valid for as long as the watcher runs. `-v` also prints the events of each iteration; the full logs are in the log directory either way.
+
+The watcher holds the forge token and starts the agents, so run it under an account of its own on a machine you trust, with firehose's own forge identity.
+
 ## Where to see it on the merge request
 
 - **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI.
@@ -124,6 +150,7 @@ Logs are never deleted automatically, and the steward's sandbox cannot read them
 | Command | Purpose |
 |---|---|
 | `firehose run <MR URL>` | One iteration on a merge request. `-v` shows agent reasoning, `-q` only the result, `--log-format json` for machines. |
+| `firehose watch [repository URL...]` | Poll repositories and run an iteration on every merge request that is due. |
 | `firehose status <MR URL>` | Show what firehose has recorded on a merge request. |
 | `firehose classify` | Classify local changes. No network, no agent. |
 | `firehose rules test [dir]` | Run rule fixtures from `.firehose/fixtures`. |
@@ -202,6 +229,10 @@ sandbox:
   deny_read: []                     # extra paths hidden from the steward
   allow_unix_sockets: false         # see "Sandbox on Linux"
 escalation_hook: 'curl -d "$FIREHOSE_REASON" https://hooks.example.com/x'
+watch:                              # for "firehose watch"
+  repos: [https://github.com/owner/repo]
+  interval: 1m
+  parallel: 2
 ```
 
 ## Controlling one merge request
@@ -267,7 +298,7 @@ The classifier, reviewer and approver are not affected.
 - Merge conflicts are escalated; the steward does not rebase.
 - The steward cannot install dependencies that are missing on the machine: download caches such as Go's module cache are read-only in its sandbox.
 - On projects using merged-results pipelines or merge trains, the pipeline may not be found for the head commit. Untested.
-- No watcher yet: each iteration is started by hand.
+- The watcher polls; it does not receive events from the forge. It handles the repositories it is given, not everything a token can see.
 
 ## Development
 

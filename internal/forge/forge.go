@@ -31,6 +31,9 @@ type ChangeRequest struct {
 	Draft         bool
 	State         State
 	HasConflicts  bool
+	// ConflictsUnknown is set when the forge has not worked out yet whether
+	// there are conflicts. HasConflicts is then false and means nothing.
+	ConflictsUnknown bool
 }
 
 type State string
@@ -151,6 +154,10 @@ type Forge interface {
 	Self(ctx context.Context) (string, error)
 
 	GetChange(ctx context.Context, ref ChangeRef) (ChangeRequest, error)
+
+	// ListOpen returns the open change requests of a project, in no
+	// particular order. It is what the watcher polls.
+	ListOpen(ctx context.Context, project string) ([]ChangeRef, error)
 	ListComments(ctx context.Context, ref ChangeRef) ([]Comment, error)
 
 	// UpsertComment creates or updates the single comment authored by Self

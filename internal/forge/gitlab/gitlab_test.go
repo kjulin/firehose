@@ -123,6 +123,25 @@ func TestParseURL(t *testing.T) {
 	}
 }
 
+func TestListOpen(t *testing.T) {
+	g := newGL(t)
+	route := "GET /api/v4/projects/g%2Fsub%2Fp/merge_requests"
+	g.on(route, func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("state") != "opened" {
+			t.Errorf("query = %v", q)
+		}
+		io.WriteString(w, `[{"iid":12,"state":"opened"},{"iid":3,"state":"opened"}]`)
+	})
+	refs, err := g.ListOpen(ctx, "g/sub/p")
+	if err != nil || len(refs) != 2 || refs[0] != (forge.ChangeRef{Project: "g/sub/p", IID: 12}) || refs[1].IID != 3 {
+		t.Fatalf("got %v, %v", refs, err)
+	}
+	g.on(route, reply(403, `{"message":"403 Forbidden"}`))
+	if _, err := g.ListOpen(ctx, "g/sub/p"); err == nil {
+		t.Fatal("403: expected an error")
+	}
+}
+
 func TestGetChange(t *testing.T) {
 	const mr = `{"iid":7,"title":"T","description":"D","state":%q,"sha":"abc","draft":false,"work_in_progress":%t,
 		"has_conflicts":true,"source_branch":"feat","target_branch":"main","source_project_id":%d,"target_project_id":10,
@@ -152,6 +171,32 @@ func TestGetChange(t *testing.T) {
 			SourceProject: tt.srcPrj, HeadSHA: "abc", Draft: tt.wip, State: tt.want, HasConflicts: true}
 		if fmt.Sprintf("%+v", cr) != fmt.Sprintf("%+v", want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", tt.state, cr, want)
+		}
+	}
+
+	// While GitLab checks again whether the merge request can be merged, its
+	// has_conflicts is false whatever the outcome will be. That is "not
+	// known" on an open merge request.
+	const checking = `{"iid":7,"state":%q,"sha":"abc","has_conflicts":%t,"merge_status":%q,"source_project_id":10,"target_project_id":10}`
+	for _, tt := range []struct {
+		state, status     string
+		conflict, unknown bool
+	}{
+		{"opened", "unchecked", false, true},
+		{"opened", "checking", false, true},
+		{"opened", "cannot_be_merged_recheck", false, true},
+		{"opened", "can_be_merged", false, false},
+		{"opened", "cannot_be_merged", true, false},
+		{"merged", "unchecked", false, false},
+	} {
+		g := newGL(t)
+		g.on("GET "+mrAPI, reply(200, fmt.Sprintf(checking, tt.state, tt.conflict, tt.status)))
+		cr, err := g.GetChange(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cr.HasConflicts != tt.conflict || cr.ConflictsUnknown != tt.unknown {
+			t.Errorf("%s %s: conflicts %v, unknown %v", tt.state, tt.status, cr.HasConflicts, cr.ConflictsUnknown)
 		}
 	}
 }

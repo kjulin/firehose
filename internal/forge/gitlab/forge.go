@@ -29,6 +29,7 @@ type mergeRequest struct {
 	Draft           bool     `json:"draft"`
 	WorkInProgress  bool     `json:"work_in_progress"`
 	HasConflicts    bool     `json:"has_conflicts"`
+	MergeStatus     string   `json:"merge_status"`
 	SourceBranch    string   `json:"source_branch"`
 	TargetBranch    string   `json:"target_branch"`
 	SourceProjectID int      `json:"source_project_id"`
@@ -83,6 +84,21 @@ func (c *Client) getMR(ctx context.Context, ref forge.ChangeRef) (mergeRequest, 
 	return mr, err
 }
 
+// ListOpen returns the open merge requests of the project.
+func (c *Client) ListOpen(ctx context.Context, project string) ([]forge.ChangeRef, error) {
+	mrs, err := list[struct {
+		IID int `json:"iid"`
+	}](ctx, c, projectPath(project)+"/merge_requests", url.Values{"state": {"opened"}})
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]forge.ChangeRef, 0, len(mrs))
+	for _, m := range mrs {
+		refs = append(refs, forge.ChangeRef{Project: project, IID: m.IID})
+	}
+	return refs, nil
+}
+
 // GetChange fetches the merge request. For a merge request from a fork it
 // also resolves the source project's path, which fails if the token cannot
 // see the fork.
@@ -111,6 +127,14 @@ func (c *Client) GetChange(ctx context.Context, ref forge.ChangeRef) (forge.Chan
 		cr.State = forge.StateOpen
 	case "merged":
 		cr.State = forge.StateMerged
+	}
+	// GitLab works out again whether the merge request can be merged, after
+	// either branch has moved, and answers has_conflicts false until it has.
+	// That is "not known", not "no conflicts".
+	switch mr.MergeStatus {
+	case "unchecked", "checking", "cannot_be_merged_recheck":
+		cr.HasConflicts = false
+		cr.ConflictsUnknown = mr.State == "opened"
 	}
 	for _, r := range mr.Reviewers {
 		cr.Reviewers = append(cr.Reviewers, r.Username)

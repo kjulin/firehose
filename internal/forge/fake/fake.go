@@ -101,6 +101,19 @@ func (f *Forge) Self(context.Context) (string, error) {
 	return f.SelfName, f.Err["Self"]
 }
 
+// ListOpen implements forge.Forge: the one change request, while it is open.
+func (f *Forge) ListOpen(_ context.Context, project string) ([]forge.ChangeRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Err["ListOpen"]; err != nil {
+		return nil, err
+	}
+	if f.Change.State != forge.StateOpen || f.Change.Ref.Project != project {
+		return nil, nil
+	}
+	return []forge.ChangeRef{f.Change.Ref}, nil
+}
+
 // GetChange implements forge.Forge.
 func (f *Forge) GetChange(context.Context, forge.ChangeRef) (forge.ChangeRequest, error) {
 	f.mu.Lock()
