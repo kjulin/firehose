@@ -38,8 +38,9 @@ classifier:
       tier: high
       when: 'files.exists(f, glob(f, "cmd/firehose/skills/**") || f == "cmd/firehose/starter.yml")'
       reason: "Touches skills or the starter policy embedded in the binary"
+    # install.sh is run by users straight from main, so a merge ships it.
     - id: release
-      tier: high
+      tier: critical
       when: 'files.exists(f, f == "install.sh" || f == ".goreleaser.yaml")'
       reason: "Touches what users download and run"
     - id: repo-meta
@@ -55,7 +56,7 @@ classifier:
       when: 'diff.lines_changed > 400'
       reason: "More than 400 changed lines"
     # Everything that is not plain documentation is at least medium, so a new
-    # kind of file is never approvable by default.
+    # kind of file is never treated as documentation.
     - id: not-docs
       tier: medium
       when: 'files.exists(f, !(f.endsWith(".md") || f == "LICENSE"))'
@@ -78,7 +79,8 @@ agents:
         - 'install.sh'
         - '.goreleaser.yaml'
   # Early days: firehose approves and merges everything up to high. Only the
-  # top tier (this file, its fixtures, CI workflows) waits for a person.
+  # top tier (this file, its fixtures, CI workflows, the installer and the
+  # release configuration) waits for a person.
   approver:
     max_approve_tier: high
     max_merge_tier: high
