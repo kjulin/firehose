@@ -15,7 +15,7 @@ import (
 //
 // The open threads on the merge request are the list of open findings. A
 // review only says what changes in that list: the findings that are new, and
-// the earlier ones of its own that no longer hold. Not reporting a finding
+// the threads that no longer hold, which it closes as any reviewer may. Not reporting a finding
 // twice is the reviewer's job; it reads the threads in the comments.
 func (it *iteration) review() *end {
 	ev := it.Events
@@ -28,20 +28,12 @@ func (it *iteration) review() *end {
 	}
 	// The reviewer had a shell, and its sandbox lets a command write in the
 	// run directory. The later agents must see the commit, not what a command
-	// left in the checkout; the work directory is checked before each agent.
-	if changed, err := it.run.Changed(it.ctx); err != nil {
-		return it.fail(err)
-	} else if len(changed) > 0 {
-		ev.Infof("gate", "the reviewer left %d changed files in the checkout; they are discarded", len(changed))
-		if err := it.run.Reset(it.ctx); err != nil {
-			return it.fail(err)
-		}
-	}
-	resolved, err := it.ownOpenThreads(answer.Resolved)
-	if err != nil {
+	// left in the checkout, ignored files included; the work directory is
+	// checked before each agent.
+	if err := it.run.Reset(it.ctx); err != nil {
 		return it.fail(err)
 	}
-	rev := reviewRec{Summary: answer.Summary, Findings: orEmpty(sortedFindings(answer.Findings)), Resolved: resolved}
+	rev := reviewRec{Summary: answer.Summary, Findings: orEmpty(sortedFindings(answer.Findings)), Resolved: orEmpty(answer.Resolved)}
 	if err := it.work.put(fileReview, rev); err != nil {
 		return it.fail(err)
 	}
@@ -59,8 +51,8 @@ func (it *iteration) review() *end {
 }
 
 // post puts a review on the merge request: each finding as a thread on the
-// diff, the earlier threads that no longer hold as resolved, and then its
-// summary as a comment. In a dry run the forge writes nothing.
+// diff, the threads that no longer hold as resolved, and then its summary as
+// a comment. In a dry run the forge writes nothing.
 func (it *iteration) post(rev reviewRec) error {
 	for _, f := range rev.Findings {
 		body := fmt.Sprintf("**%s: %s**\n\n%s", f.Severity, oneLine(f.Title), strings.TrimSpace(f.Body))
@@ -68,9 +60,11 @@ func (it *iteration) post(rev reviewRec) error {
 			return fmt.Errorf("posting finding on %s:%d: %w", f.File, f.Line, err)
 		}
 	}
+	// The reviewer closes threads as any reviewer may. An id the forge does
+	// not know is the reviewer's mistake, not a reason to stop the run.
 	for _, id := range rev.Resolved {
 		if err := it.Forge.ResolveThread(it.ctx, it.ref, id); err != nil {
-			return fmt.Errorf("resolving thread %s: %w", id, err)
+			it.Events.Infof("review", "could not resolve thread %q: %v", id, err)
 		}
 	}
 	// The summary comes last, so that what it counts exists.
@@ -79,40 +73,4 @@ func (it *iteration) post(rev reviewRec) error {
 	})
 	summary = strings.ReplaceAll(summary, "<!--", "&lt;!--") + "<!-- " + reviewKey(it.head) + " -->"
 	return it.Forge.UpsertComment(it.ctx, it.ref, reviewKey(it.head), summary)
-}
-
-// ownOpenThreads returns those of ids that are unresolved review threads
-// which firehose opened and in which nobody else has written, going by the
-// comments in the work directory. The reviewer's word does not close what a
-// person wrote.
-func (it *iteration) ownOpenThreads(ids []string) ([]string, error) {
-	var recs []commentRec
-	if err := it.work.must(fileComments, &recs); err != nil {
-		return nil, err
-	}
-	mine, seen := map[string]bool{}, map[string]bool{}
-	for _, c := range recs {
-		if seen[c.Thread] {
-			continue
-		}
-		seen[c.Thread] = true // a thread belongs to whoever opened it
-		mine[c.Thread] = c.ByFirehose && c.Resolvable && !c.Resolved
-	}
-	// A thread in which a person answered is no longer firehose's alone:
-	// resolving it would fold their words away.
-	for _, c := range recs {
-		if !c.ByFirehose {
-			mine[c.Thread] = false
-		}
-	}
-	out := []string{}
-	for _, id := range ids {
-		if mine[id] {
-			out = append(out, id)
-			mine[id] = false // once
-		} else {
-			it.Events.Infof("review", "not resolving %q: not an open thread of firehose", id)
-		}
-	}
-	return out, nil
 }

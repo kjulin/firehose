@@ -46,6 +46,7 @@ type settings struct {
 		Filesystem               struct {
 			AllowWrite []string `json:"allowWrite"`
 			DenyRead   []string `json:"denyRead"`
+			AllowRead  []string `json:"allowRead"`
 		} `json:"filesystem"`
 		Network struct {
 			AllowedDomains      []string `json:"allowedDomains"`
@@ -708,7 +709,7 @@ func TestArgsSandboxedGit(t *testing.T) {
 	d := New("claude")
 	task := runner.Task{
 		Dir: "/work/run", Schema: schema, Access: runner.SandboxedGit,
-		Sandbox: runner.SandboxPolicy{DenyRead: []string{"/home/u/.ssh"}},
+		Sandbox: runner.SandboxPolicy{DenyRead: []string{"/home/u/.ssh", "/state/mirrors"}, AllowRead: []string{"/state/mirrors/o@r.git"}, GitIn: "repo"},
 	}
 	argv, err := d.Args(task)
 	if err != nil {
@@ -729,11 +730,15 @@ func TestArgsSandboxedGit(t *testing.T) {
 	if len(sb.Filesystem.AllowWrite) != 0 || len(sb.Network.AllowedDomains) != 0 || !sb.Network.StrictAllowlist {
 		t.Errorf("no write paths and no network: %+v %+v", sb.Filesystem, sb.Network)
 	}
-	if !slices.Contains(sb.Filesystem.DenyRead, "/home/u/.ssh") {
+	if !slices.Contains(sb.Filesystem.DenyRead, "/home/u/.ssh") || !slices.Contains(sb.Filesystem.DenyRead, "/state/mirrors") {
 		t.Errorf("denyRead = %q", sb.Filesystem.DenyRead)
 	}
-	want := []string{"Bash(git log *)", "Bash(git diff *)", "Bash(git show *)", "Bash(git blame *)",
-		"Bash(git merge-base *)", "Bash(git rev-parse *)", "Bash(git ls-files *)"}
+	// Its own history is re-opened inside the hidden directory of mirrors.
+	if !slices.Equal(sb.Filesystem.AllowRead, []string{"/state/mirrors/o@r.git"}) {
+		t.Errorf("allowRead = %q", sb.Filesystem.AllowRead)
+	}
+	want := []string{"Bash(git -C repo log *)", "Bash(git -C repo diff *)", "Bash(git -C repo show *)", "Bash(git -C repo blame *)",
+		"Bash(git -C repo merge-base *)", "Bash(git -C repo rev-parse *)", "Bash(git -C repo ls-files *)"}
 	if !slices.Equal(s.Permissions.Allow, want) {
 		t.Errorf("allow = %q, want %q", s.Permissions.Allow, want)
 	}
@@ -747,7 +752,10 @@ func TestArgsSandboxedGit(t *testing.T) {
 	}
 
 	// It takes no write paths and no network hosts.
-	for _, p := range []runner.SandboxPolicy{{WritePaths: []string{"/work/run/repo"}}, {NetworkAllow: []string{"example.org"}}} {
+	for _, p := range []runner.SandboxPolicy{{WritePaths: []string{"/work/run/repo"}}, {NetworkAllow: []string{"example.org"}}, {GitIn: "repo", AllowRead: []string{"/state/mirrors/o!r.git"}}, {GitIn: ""}, {GitIn: "../x"}, {GitIn: "repo *"}} {
+		if p.GitIn == "" && len(p.WritePaths)+len(p.NetworkAllow) > 0 {
+			p.GitIn = "repo"
+		}
 		task.Sandbox = p
 		if _, err := d.Args(task); err == nil {
 			t.Errorf("accepted %+v", p)

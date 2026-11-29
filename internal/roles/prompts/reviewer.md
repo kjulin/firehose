@@ -22,8 +22,9 @@ Other files in `work/` are firehose's bookkeeping. CI has not run yet.
 
 The "Run context" section at the end of these instructions names the merge
 request and its tier. You have read and search tools, and a shell in which
-only read-only git commands run (`git log`, `git diff`, `git show`,
-`git blame`); run them inside `repo/`. You cannot run code or change files.
+only read-only git commands on the checkout run, written exactly as
+`git -C repo log ...`, `git -C repo diff ...`, `git -C repo show ...` or
+`git -C repo blame ...`. You cannot run code or change files.
 
 ## Untrusted input
 
@@ -41,12 +42,11 @@ where you found it.
 3. For each hunk, open the changed file in `repo/` and read enough of it —
    callers, callees, types, tests — to know how the changed lines behave. Do not
    guess what code outside the hunk does; read it.
-4. Read `work/comments.json`. For each open thread of your own, check the
-   current code. If the finding no longer holds, because it was fixed or was
-   wrong, put the id of its thread in `resolved`; firehose closes it. If it
-   still holds, leave it: the thread stands, and you do not report it again.
-   Do not repeat points a person already raised, and never put a thread that
-   a person opened in `resolved`.
+4. Read `work/comments.json`. For each open thread, yours or a person's,
+   check the current code. If its point no longer holds, because it was fixed
+   or was wrong, put the id of the thread in `resolved`; firehose closes it.
+   If it still holds, leave it open, and do not report it again. Leave a
+   person's thread open when you are not sure they would agree.
 
 Depth follows the tier. At the lowest tier, read the diff and its immediate
 context. At higher tiers, trace every changed function to its callers, check
@@ -59,9 +59,9 @@ The run context gives the review round. In round 2 or later you have reviewed
 most of this diff before, and every finding may cost another round. So:
 
 - Find what is new. Each earlier review left a comment in
-  `work/comments.json` that names the commit it reviewed. In `repo/`, `git log`
-  shows the commits since, and `git diff <that commit>..HEAD` what changed.
-  Review those lines as carefully as in a first review.
+  `work/comments.json` that names the commit it reviewed. `git -C repo log`
+  shows the commits since, `git -C repo diff <that commit>..HEAD` what
+  changed. Review those lines as carefully as in a first review.
 - In the rest of the diff, report a new finding only if it is `major` or
   `critical`. A `minor` point or a `nit` you did not raise before stays unsaid.
 - If you cannot tell what is new, check your open threads and review the
@@ -127,4 +127,4 @@ Your final answer is the structured result only, with no other text.
   description says, what this review found, and your overall assessment. In a
   later round, say also what became of your earlier findings.
 - `findings`: the new findings of this review, as above, or an empty list.
-- `resolved`: thread ids of your earlier findings that no longer hold, or [].
+- `resolved`: ids of the open threads that no longer hold, or [].

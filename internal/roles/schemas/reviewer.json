@@ -40,7 +40,7 @@
     "resolved": {
       "type": "array",
       "items": {"type": "string", "minLength": 1},
-      "description": "Thread ids, from work/comments.json, of your own earlier findings that no longer hold. Empty if there are none."
+      "description": "Thread ids, from work/comments.json, of the open threads that no longer hold. Empty if there are none."
     }
   }
 }

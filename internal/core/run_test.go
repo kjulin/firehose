@@ -264,6 +264,26 @@ func TestReviewerCanReadTheHistoryWithGit(t *testing.T) {
 	}
 }
 
+// On a machine without a sandbox the reviewer has no shell, and reviews from
+// the files as before.
+func TestReviewerRunsWithoutGitWhereThereIsNoSandbox(t *testing.T) {
+	e := newEnv(t, nil)
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{
+		{Err: fmt.Errorf("fake: %w: no bwrap", runner.ErrSandbox)},
+		{Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}}},
+	}
+	e.mustRun(Merged)
+	var access []runner.Access
+	for _, c := range e.runner.Calls {
+		if c.Role == runner.RoleReviewer {
+			access = append(access, c.Access)
+		}
+	}
+	if !slices.Equal(access, []runner.Access{runner.SandboxedGit, runner.ReadOnly}) {
+		t.Fatalf("reviewer access: %v", access)
+	}
+}
+
 // A push by a person, with no steward fix before it, gets a first review.
 func TestReviewAfterAPushByAPersonIsAFirstReview(t *testing.T) {
 	e := newEnv(t, nil)
@@ -1170,42 +1190,25 @@ func TestASecondRunOnTheSameCommitIsFresh(t *testing.T) {
 	}
 }
 
-// A review closes the threads of its own earlier findings that no longer
-// hold. It cannot close a thread that a person opened.
-func TestReviewResolvesItsOwnEarlierThreads(t *testing.T) {
+// A review closes the threads that no longer hold, as any reviewer may: its
+// own and a person's. An id the forge does not know does not stop the run.
+func TestReviewResolvesThreads(t *testing.T) {
 	e := newEnv(t, nil)
 	mine := e.forge.AddThread(e.forge.SelfName, "**major: Wrong**\n\nIt is wrong.", false)
 	theirs := e.forge.AddThread("bob", "please rename this", false)
-	answered := e.forge.AddThread(e.forge.SelfName, "**minor: Odd**\n\nIt is odd.", false)
-	e.forge.AddThread("bob", "keep this open, I will decide", false)
-	e.forge.Comments[len(e.forge.Comments)-1].ThreadID = answered.ThreadID
+	kept := e.forge.AddThread("carol", "is this intended?", false)
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{
-		"summary": "the earlier finding is fixed", "findings": []any{},
-		"resolved": []string{mine.ThreadID, theirs.ThreadID, answered.ThreadID, "no-such-thread"},
+		"summary": "both are addressed", "findings": []any{}, "resolved": []string{mine.ThreadID, theirs.ThreadID, "no-such-thread"},
 	}}}
 	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
-	e.mustRun(Escalated) // bob's thread is still open
+	e.mustRun(Escalated) // carol's thread is still open
 	for _, c := range e.forge.Comments {
-		switch c.ThreadID {
-		case mine.ThreadID:
-			if !c.Resolved {
-				t.Error("firehose's own thread was not resolved")
-			}
-		case theirs.ThreadID:
-			if c.Resolved {
-				t.Error("a thread that a person opened was resolved")
-			}
-		case answered.ThreadID:
-			if c.Resolved {
-				t.Error("a thread in which a person answered was resolved")
-			}
+		if want := c.ThreadID != kept.ThreadID; (c.ThreadID == mine.ThreadID || c.ThreadID == theirs.ThreadID || c.ThreadID == kept.ThreadID) && c.Resolved != want {
+			t.Errorf("thread %s by %s: resolved = %v", c.ThreadID, c.Author, c.Resolved)
 		}
 	}
 	lines := strings.Join(e.log.Lines(), "\n")
-	if !strings.Contains(lines, "not resolving \""+theirs.ThreadID+"\"") || !strings.Contains(lines, "not resolving \"no-such-thread\"") {
-		t.Fatalf("log:\n%s", lines)
-	}
-	if !strings.Contains(lines, "1 earlier resolved") {
+	if !strings.Contains(lines, `could not resolve thread "no-such-thread"`) || !strings.Contains(lines, "gate: not ready: 1 unresolved review thread(s) from people") {
 		t.Fatalf("log:\n%s", lines)
 	}
 }

@@ -118,8 +118,8 @@ type policyRec struct {
 	ApprovalNeedsGreen bool     `json:"approval_requires_green_ci"`
 }
 
-// reviewRec is one review: what it found that is new, and which earlier
-// findings no longer hold. Earlier findings that still hold are not repeated
+// reviewRec is one review: what it found that is new, and which open
+// threads no longer hold. Earlier findings that still hold are not repeated
 // here; they are the open threads in the comments.
 type reviewRec struct {
 	Summary  string          `json:"summary"`

@@ -247,7 +247,9 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 		// A shell for git only, to look at the history of the branch. It
 		// cannot reach the network or write outside the run directory.
 		t.Access = runner.SandboxedGit
-		t.Sandbox = runner.SandboxPolicy{DenyRead: it.DenyRead}
+		// The operator hides the directory of all mirrors; of those, the
+		// reviewer's git needs the one of this repository.
+		t.Sandbox = runner.SandboxPolicy{DenyRead: it.DenyRead, AllowRead: []string{it.repo.GitDir}, GitIn: "repo"}
 	}
 	if role != runner.RoleSteward {
 		ev.Infof(step, "%s started (%s%s)", role, rn.Name(), prefixIf(", ", spec.Model))
@@ -266,6 +268,13 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 		}
 	}()
 	res, runErr := rn.Run(ctx, t, act)
+	if t.Access == runner.SandboxedGit && errors.Is(runErr, runner.ErrSandbox) {
+		// Without a sandbox there is no shell, but a review is still worth
+		// having: the reviewer works from the files, as it did before.
+		ev.Infof(step, "no sandbox on this machine (%v): the reviewer runs without git", runErr)
+		t.Access, t.Sandbox = runner.ReadOnly, runner.SandboxPolicy{}
+		res, runErr = rn.Run(ctx, t, act)
+	}
 	close(act)
 	<-done
 	spend.USD += res.Usage.CostUSD

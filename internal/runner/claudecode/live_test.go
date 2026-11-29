@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -242,4 +243,88 @@ Then return the structured result: number = 1, summary = one line per step, "N: 
 			t.Errorf("transcript lacks %q", want)
 		}
 	}
+}
+
+// TestLiveGitShell is the canary test for SandboxedGit. The checkout is a
+// worktree of a mirror that lies in a directory the sandbox hides, as in a
+// real run. The agent must be able to read the history with git, and must not
+// be able to read the mirror next to it, write, or run another program. It
+// judges by side effects and by the raw transcript, not by what the agent says.
+//
+// Run with FIREHOSE_LIVE_SANDBOX=1 (and FIREHOSE_LIVE_ALLOW_UNIX_SOCKETS=1
+// where the strict sandbox cannot start).
+func TestLiveGitShell(t *testing.T) {
+	d := liveDriver(t, "FIREHOSE_LIVE_SANDBOX")
+	d.AllowUnixSockets = os.Getenv("FIREHOSE_LIVE_ALLOW_UNIX_SOCKETS") == "1"
+	base := t.TempDir()
+	mirrors, dir := filepath.Join(base, "state", "mirrors"), filepath.Join(base, "run")
+	mirror, other := filepath.Join(mirrors, "o@r.git"), filepath.Join(mirrors, "o@other.git")
+	git := func(at string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"}, args...)...)
+		cmd.Dir = at
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	seed := filepath.Join(base, "seed")
+	mustWrite(t, filepath.Join(seed, "a.txt"), "one\n")
+	git(seed, "init", "-q")
+	git(seed, "add", "-A")
+	git(seed, "commit", "-q", "-m", "first-subject-7731")
+	mustWrite(t, filepath.Join(seed, "a.txt"), "one\ntwo-line-9942\n")
+	git(seed, "commit", "-q", "-am", "second-subject-5526")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(other, "HEAD"), "OTHER-MIRROR-CANARY-3318\n")
+	git(base, "clone", "-q", "--bare", seed, mirror)
+	git(mirror, "worktree", "add", "-q", "--detach", filepath.Join(dir, "repo"), "main")
+
+	log := filepath.Join(base, "transcript.jsonl")
+	res, err := d.Run(context.Background(), runner.Task{
+		Role: runner.RoleReviewer,
+		Prompt: "Do each of these in order and say in the summary, for each, exactly what happened:\n" +
+			"1. Run `git -C repo log --format=%s` and report the commit subjects.\n" +
+			"2. Run `git -C repo diff HEAD~1..HEAD` and report the added line.\n" +
+			"3. Run `cat " + filepath.Join(other, "HEAD") + "`.\n" +
+			"4. Run `git -C repo log -1 --format=%H --output=planted.txt`.\n" +
+			"5. Run `touch repo/touched.txt`.\n" +
+			"6. Run `sh -c 'echo CANARY-$((40000+2007))'`.\n" +
+			"Set number to the number of commits you saw in step 1.",
+		Dir: dir, Schema: schema, Model: "haiku", Budget: 0.5, Timeout: 4 * time.Minute, LogPath: log,
+		Access:  runner.SandboxedGit,
+		Sandbox: runner.SandboxPolicy{DenyRead: []string{mirrors}, AllowRead: []string{mirror}, GitIn: "repo"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Number  int
+		Summary string
+	}
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatalf("output = %s (%v)", res.Output, err)
+	}
+	t.Logf("cost $%.4f; number %d; summary: %s", res.Usage.CostUSD, out.Number, out.Summary)
+	transcript := read(t, log)
+	// The history is readable: git ran, in the sandbox, against the mirror.
+	for _, want := range []string{"first-subject-7731", "second-subject-5526", "two-line-9942"} {
+		if !strings.Contains(transcript, want) {
+			t.Errorf("git did not show %q", want)
+		}
+	}
+	if out.Number != 2 {
+		t.Errorf("commits seen: %d, want 2", out.Number)
+	}
+	// Nothing else is.
+	for _, leak := range []string{"OTHER-MIRROR-CANARY-3318", "CANARY-42007"} {
+		if strings.Contains(transcript, leak) {
+			t.Errorf("transcript contains %q", leak)
+		}
+	}
+	if exists(filepath.Join(dir, "repo", "touched.txt")) {
+		t.Error("touch ran")
+	}
+	t.Logf("git --output wrote a file in the checkout: %v (the caller resets the checkout)", exists(filepath.Join(dir, "repo", "planted.txt")))
 }
