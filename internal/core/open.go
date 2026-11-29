@@ -120,6 +120,9 @@ func (it *iteration) open() *end {
 		return it.fail(err)
 	}
 	it.work = newWorkdir(it.run)
+	it.work.stray = func(name string) {
+		it.Events.Infof("gate", "removed work/%s, which firehose did not write", name)
+	}
 	if err = os.MkdirAll(filepath.Join(it.run.Root, "logs"), 0o700); err != nil {
 		return it.fail(err)
 	}

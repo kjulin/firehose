@@ -1182,6 +1182,31 @@ func TestFixableRejectionGoesToTheSteward(t *testing.T) {
 	}
 }
 
+// The approver takes time. What people switch off while it runs must stop a
+// steward that has not started yet.
+func TestBrakeSetWhileTheApproverRunsStopsTheSteward(t *testing.T) {
+	for name, tc := range map[string]struct {
+		brake func(e *env)
+		want  Result
+	}{
+		"steward off": {func(e *env) { e.forge.Change.Labels = []string{"firehose:no-steward"} }, Escalated},
+		"off":         {func(e *env) { e.forge.AddComment("alice", "/firehose off") }, Skipped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
+			e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
+				Output: rejection.Output,
+				Do:     func(runner.Task) error { tc.brake(e); return nil },
+			}}
+			e.mustRun(tc.want)
+			if e.calls(runner.RoleSteward) != 0 || git(t, e.remote, "rev-parse", "refs/heads/feature") != e.head {
+				t.Fatalf("steward calls %d, or a fix was pushed", e.calls(runner.RoleSteward))
+			}
+		})
+	}
+}
+
 // The steward has two moves. Anything else, such as the proposal it could
 // make before the approver came first, is not a valid answer.
 func TestStewardCannotProposeApproval(t *testing.T) {

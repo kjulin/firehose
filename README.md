@@ -10,11 +10,16 @@ flowchart LR
         CR["Rules<br/>set the risk tier"] --> CA["Agent<br/>may raise it"]
     end
 
-    CA --> R["Reviewer<br/>agent"] --> S["Steward<br/>agent"] --> AR
+    CA --> R["Reviewer<br/>agent"] --> AR
 
     subgraph AP ["Approver"]
-        AR["Rules<br/>is approval allowed"] --> AA["Agent<br/>may still say no"]
+        AR["Rules<br/>is approval allowed"] --> AA["Agent<br/>is it ready to merge"]
     end
+
+    AA -- "ready" --> M["Approve<br/>and merge"]
+    AA -- "not ready" --> S["Steward<br/>agent"]
+    AR -- "CI failed,<br/>open thread" --> S
+    S -- "pushes a fix" --> CR
 ```
 
 ## How it works

@@ -22,6 +22,13 @@ const (
 // person. It is not asked when firehose could not push a fix anyway.
 func (it *iteration) steward() *end {
 	ctx, ev := it.ctx, it.Events
+	// The approver took time, and people act in the meantime: someone may
+	// have switched firehose or its fixes off, or opened a thread.
+	if it.work.has(fileApprover) {
+		if _, _, e := it.refresh(); e != nil {
+			return e
+		}
+	}
 	var mr mrRec
 	var pol policyRec
 	for name, v := range map[string]any{fileMR: &mr, filePolicy: &pol} {

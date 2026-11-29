@@ -46,6 +46,8 @@ const (
 type workdir struct {
 	run  *workspace.Run
 	sums map[string][sha256.Size]byte
+	// stray is told the name of each entry that verify removed.
+	stray func(name string)
 }
 
 func newWorkdir(run *workspace.Run) *workdir {
@@ -150,9 +152,18 @@ func (w *workdir) verify() error {
 	if err != nil {
 		return fmt.Errorf("work/ cannot be read: %w", err)
 	}
+	// An entry firehose did not write is removed, so that neither firehose
+	// nor a later agent can take it for a result. It is not a reason to stop:
+	// a tool the steward runs may leave its own files where the shell stood.
 	for _, e := range entries {
-		if _, ok := w.sums[e.Name()]; !ok {
-			return fmt.Errorf("work/%s was not written by firehose; refusing to go on", e.Name())
+		if _, ok := w.sums[e.Name()]; ok {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(w.run.Work, e.Name())); err != nil {
+			return fmt.Errorf("work/%s was not written by firehose and cannot be removed: %w", e.Name(), err)
+		}
+		if w.stray != nil {
+			w.stray(e.Name())
 		}
 	}
 	for _, name := range w.names() {
