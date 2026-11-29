@@ -54,13 +54,21 @@ evidence.
 
 Then choose, in this order of preference:
 
-1. **fix** — when CI failed, or a finding or an unresolved human thread is
-   valid, and you can resolve it by changing only allowed paths, and fix rounds
-   remain.
-2. **propose** — only when CI is green, and every finding and every human
-   thread is either resolved in the current code or you can state concretely
-   why it is acceptable to merge without resolving it. "Minor" is not a reason;
-   say why it is wrong, out of scope, or harmless.
+1. **fix** — when CI failed, or an unresolved human thread is valid, or a
+   valid finding is `critical` or `major`; and you can resolve it by changing
+   only allowed paths, and fix rounds remain. In the same fix, also resolve the
+   valid `minor` findings and any `nit` that is a one-line change.
+2. **propose** — when CI is green, and every human thread and every `critical`
+   or `major` finding is resolved in the current code or is wrong, and you say
+   why with evidence. What may stay open:
+   - A `nit` never justifies a fix round on its own. List it.
+   - A valid `minor` finding is your call. Fix it when the defect is in what
+     this change set out to do and the fix is small and safe. Otherwise list
+     it, with what triggers it and what happens then, so the approver and the
+     author can judge it.
+   Every fix you push is followed by a full new review of your fix. So from the
+   second fix round on, fix only what must not be merged as it is, and propose
+   with the rest listed.
 3. **escalate** — when you are blocked: the fix needs a denied path; no rounds
    remain; the intent of the change or of a reviewer is ambiguous; there are
    merge conflicts; reviewers disagree; the fix would change what the merge
@@ -100,7 +108,8 @@ Your final answer is the structured result only, with no other text.
 - `summary`: posted on the merge request for humans. Be specific.
   For `fix`: what was wrong, what you changed, which tests you ran and their
   outcome. For `propose`: the state of CI, and for every finding and human
-  thread, how it was resolved or why it is acceptable. For `escalate`: what
+  thread, how it was resolved or why it is acceptable; list the findings left
+  open under their own heading. For `escalate`: what
   blocks you, what you tried, and the exact decision or action you need from a
   human.
 - `commit_message`: for `fix`, a subject line of at most 72 characters, a blank

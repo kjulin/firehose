@@ -623,6 +623,42 @@ func TestLockMR(t *testing.T) {
 	again()
 }
 
+func TestCommitsSince(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	first := f.git(f.seed, "rev-parse", "HEAD")
+	f.write("a.txt", "two\n")
+	second := f.commit("second")
+	f.write("a.txt", "three\n")
+	third := f.commit("third")
+	// A commit that is in the mirror but not in the history of main.
+	f.git(f.seed, "checkout", "-q", "-b", "side", first)
+	f.write("b.txt", "side\n")
+	f.git(f.seed, "add", "-A")
+	f.git(f.seed, "commit", "-q", "-m", "side")
+	f.git(f.seed, "push", "-q", "origin", "side")
+	side := f.git(f.seed, "rev-parse", "HEAD")
+	r := f.open()
+
+	tests := []struct {
+		name, anc, head string
+		n               int
+		ok              bool
+	}{
+		{"two behind", first, third, 2, true},
+		{"one behind", second, third, 1, true},
+		{"same commit", third, third, 0, true},
+		{"descendant is not an ancestor", third, first, 0, false},
+		{"other branch", side, third, 0, false},
+		{"unknown commit", strings.Repeat("ab", 20), third, 0, false},
+		{"not a revision", "--all", third, 0, false},
+	}
+	for _, tt := range tests {
+		if n, ok := r.CommitsSince(ctx, tt.anc, tt.head); n != tt.n || ok != tt.ok {
+			t.Errorf("%s: CommitsSince = %d, %v; want %d, %v", tt.name, n, ok, tt.n, tt.ok)
+		}
+	}
+}
+
 func TestListDir(t *testing.T) {
 	f, ctx := newFixture(t), context.Background()
 	if err := os.MkdirAll(filepath.Join(f.seed, "fx/sub.yml"), 0o755); err != nil {

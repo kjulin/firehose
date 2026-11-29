@@ -55,7 +55,10 @@ description of them.
 5. **Findings.** For each entry in `context/findings.json` and each human
    thread in `context/comments.md`: open the code and confirm that it is
    actually resolved, or that the stated reason for not resolving it holds. A
-   fix that hides the symptom does not count.
+   fix that hides the symptom does not count. The steward may leave `minor`
+   findings and nits open if it lists them with their effect. Accept that when
+   you agree the effect is limited; reject when you judge that one of them
+   must be fixed before the merge.
 6. **Steward commits.** For changes the steward made: do they address the
    findings they claim to, are they minimal, and do they introduce anything new?
 

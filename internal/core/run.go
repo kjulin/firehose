@@ -116,6 +116,7 @@ type iteration struct {
 	base      string
 	st        *State
 	prior     float64 // spend recorded on other SHAs of this MR
+	round     int     // which review of this MR this is, counting reviews of earlier commits; 1 for the first
 	over      Overrides
 	observe   bool
 	started   time.Time
@@ -386,7 +387,11 @@ func (it *iteration) iterate() (Outcome, error) {
 		return out, err
 	}
 
-	// ---- Review: once per SHA.
+	// ---- Review: once per SHA. A later round is told what changed since the
+	// last one, so that it does not review the whole change from scratch.
+	if err = it.reviewRound(states, head); err != nil {
+		return out, err
+	}
 	if it.st.Review == nil {
 		var rres roles.ReviewResult
 		if esc, err := it.agent(runner.RoleReviewer, "review", roles.Schema(runner.RoleReviewer), &rres); err != nil {
@@ -541,6 +546,33 @@ func (it *iteration) iterate() (Outcome, error) {
 			return it.escalate(out, "approver escalated: "+orDefault(strings.Join(ares.Reasons, "; "), "no reason given"))
 		}
 	}
+}
+
+// reviewRound sets it.round from the reviews recorded for earlier commits of
+// this merge request, and writes the diff since the closest reviewed ancestor
+// of head as a context file. After a force-push no reviewed commit may be an
+// ancestor; the round still counts, and the file is left out.
+func (it *iteration) reviewRound(states map[string]*State, head string) error {
+	it.round = 1
+	last, dist := "", 0
+	for sha, s := range states {
+		if sha == head || s.Review == nil {
+			continue
+		}
+		it.round++
+		if n, ok := it.repo.CommitsSince(it.ctx, sha, head); ok && (last == "" || n < dist) {
+			last, dist = sha, n
+		}
+	}
+	if last == "" {
+		return nil
+	}
+	patch, err := it.repo.Patch(it.ctx, last, head)
+	if err != nil {
+		return err
+	}
+	it.Events.Infof("review", "round %d: last reviewed at %s, %d commit(s) since", it.round, short(last), dist)
+	return it.writeContext(map[string]string{"since-last-review.patch": string(patch)})
 }
 
 // eligibility is the deterministic gate in front of the approver. hard lists
@@ -999,6 +1031,9 @@ func (it *iteration) runContext() string {
 	fmt.Fprintf(&b, "- Head SHA: %s\n", it.cr.HeadSHA)
 	if it.st.Tier != "" {
 		fmt.Fprintf(&b, "- Risk tier: %s (tiers, lowest to highest: %s)\n", it.st.Tier, strings.Join(it.policy.Tiers, ", "))
+	}
+	if it.round > 0 {
+		fmt.Fprintf(&b, "- Review round: %d\n", it.round)
 	}
 	var names []string
 	for name := range it.files {

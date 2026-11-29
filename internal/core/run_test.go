@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,6 +203,47 @@ func TestApproveOnlyAboveMergeCeiling(t *testing.T) {
 	e.mustRun(Approved)
 	if len(e.runner.Calls) != before || len(e.forge.Approved) != 1 {
 		t.Fatal("agents ran again after approval")
+	}
+}
+
+// A later review is told which round it is and gets the diff since the commit
+// that was reviewed last; the first review gets neither.
+func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, nil)
+	var prompts, since []string
+	look := fakerunner.Response{
+		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Do: func(task runner.Task) error {
+			prompts = append(prompts, task.Prompt)
+			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "since-last-review.patch"))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			since = append(since, string(b))
+			return nil
+		},
+	}
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{look, look}
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	out := e.mustRun(Pushed)
+	e.forge.SetHead(out.NewSHA)
+	e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+
+	if len(prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(prompts))
+	}
+	if !strings.Contains(prompts[0], "- Review round: 1\n") || since[0] != "" {
+		t.Errorf("first review: since-last-review = %q, prompt tail:\n%s", since[0], prompts[0][len(prompts[0])-400:])
+	}
+	if !strings.Contains(prompts[1], "- Review round: 2\n") || !strings.Contains(prompts[1], "context/since-last-review.patch") {
+		t.Errorf("second review: prompt tail:\n%s", prompts[1][len(prompts[1])-400:])
+	}
+	// Only the steward's change, not the whole merge request.
+	if !strings.Contains(since[1], "+three") || strings.Contains(since[1], "+two") {
+		t.Errorf("since-last-review.patch = %q", since[1])
 	}
 }
 
