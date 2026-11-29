@@ -1,0 +1,58 @@
+# Reference
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `firehose run <MR URL>` | One iteration on a merge request. `-v` shows agent reasoning, `-q` only the result, `--log-format json` for machines. |
+| `firehose watch [repository URL...]` | Poll repositories and run an iteration on every merge request that is due. |
+| `firehose status <MR URL>` | Show what firehose has recorded on a merge request. |
+| `firehose classify` | Classify local changes. No network, no agent. |
+| `firehose rules test [dir]` | Run rule fixtures from `.firehose/fixtures`. |
+| `firehose config validate [file]` | Check a policy file, including every rule expression. |
+| `firehose init` | Write a starter `.firehose.yml`. |
+| `firehose skill install` | Install the Claude Code skills `firehose-setup` and `firehose-policy`. `--project` installs them into the repository instead of your user directory. |
+| `firehose doctor [MR URL]` | Check git, Claude Code, the sandbox and, with a URL, the forge token. |
+
+## Where to see it on the merge request
+
+- **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI. When firehose runs as a GitHub Actions job on a pull request of the same repository, it also leaves out the check of its own workflow run, and those of other runs of that workflow file started by `pull_request_target`, so that it does not wait for itself. The workflow that runs firehose must have no other job: firehose cannot tell a sibling job from its own, and stops with an error instead of ignoring it.
+- **In one comment per commit:** the result, the reason and a line of facts, with the details folded.
+- **In review threads:** one per finding.
+
+## Controlling one merge request
+
+People can switch parts of firehose off for a single merge request. These can only tighten the policy.
+
+- Labels: `firehose:off`, `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`
+- Comments, from users who can push to the project: `/firehose off`, `/firehose steward off`, `/firehose approve off`, `/firehose merge off` (and `on` to undo an earlier `off`)
+
+An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
+
+Immediately before it approves, firehose reads the labels, the `/firehose` comments, the review threads, draft status and conflicts again, so these also stop an approval while an iteration is running. CI is not read again, and a steward fix that is already running is still pushed.
+
+If the forge itself refuses the approval, for example because firehose runs under the author's own account, the iteration ends as `ESCALATED` with the forge's reason.
+
+## Logs
+
+Every run keeps its logs in `~/.local/state/firehose/logs/<project>_<MR number>/<start time>/` (under `state_dir` if you set one). The path is printed at the start of the run.
+
+| File | Content |
+|---|---|
+| `run.log` | Every event of the run, always at `-v` detail, whatever the terminal showed. Errors too. |
+| `01-classifier.jsonl`, `02-reviewer.jsonl`, ... | The full Claude Code transcript of each agent call, in order. |
+| `*.cmd` | The exact Claude Code command line of that call, including sandbox settings. |
+| `*.stderr` | What Claude Code wrote to stderr. |
+
+Logs are never deleted automatically, and the steward's sandbox cannot read them.
+
+## Known limits
+
+- Claude Code is the only agent runner. It sits behind an interface, with Codex planned.
+- GitHub: the whole path from reading a pull request to approving and merging it has been tried against github.com, with a separate bot account. Merges use a merge commit.
+- GitHub: an installation token of a GitHub App cannot be used yet, because firehose asks the API who it is.
+- Merge requests from forks are skipped.
+- Merge conflicts are escalated; the steward does not rebase.
+- The steward cannot install dependencies that are missing on the machine: download caches such as Go's module cache are read-only in its sandbox.
+- On projects using merged-results pipelines or merge trains, the pipeline may not be found for the head commit. Untested.
+- The watcher polls; it does not receive events from the forge. It handles the repositories it is given, not everything a token can see.
