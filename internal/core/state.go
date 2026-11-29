@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/render"
 )
 
 // The MR is the database. Each head SHA has one status comment, authored by the
@@ -132,86 +133,38 @@ func short(sha string) string {
 	return sha
 }
 
-// render produces the human-readable status comment for a SHA.
+// render produces the status comment for a SHA: the text for people, built by
+// package render, followed by the hidden state.
 func (s *State) render() string {
-	var b strings.Builder
-	if s.Superseded {
-		fmt.Fprintf(&b, "<details><summary>Firehose · <code>%s</code> · superseded by a newer commit</summary>\n\n", short(s.SHA))
-	} else {
-		fmt.Fprintf(&b, "### Firehose · `%s`\n\n", short(s.SHA))
+	v := render.Status{
+		SHA: short(s.SHA), Superseded: s.Superseded, Result: string(s.Result), Observe: s.Observe, Reason: s.Reason,
+		Tier: s.Tier,
 	}
-	if s.Result != "" {
-		verb := string(s.Result)
-		if s.Observe {
-			verb = "observe only, would be " + verb
-		}
-		fmt.Fprintf(&b, "**Result: %s**", verb)
-		if s.Reason != "" {
-			fmt.Fprintf(&b, " — %s", oneLine(s.Reason))
-		}
-		b.WriteString("\n\n")
-	} else {
-		b.WriteString("**In progress**\n\n")
+	for _, r := range s.Rules {
+		v.Rules = append(v.Rules, render.Rule{ID: r.ID, Tier: r.Tier, Reason: r.Reason})
 	}
-	if s.Tier != "" {
-		fmt.Fprintf(&b, "**Risk tier: %s**\n\n", s.Tier)
-		for _, r := range s.Rules {
-			fmt.Fprintf(&b, "- rule `%s` → %s", r.ID, r.Tier)
-			if r.Reason != "" {
-				fmt.Fprintf(&b, ": %s", oneLine(r.Reason))
-			}
-			b.WriteString("\n")
-		}
-		if s.AgentPass != nil && len(s.AgentPass.Reasons) > 0 {
-			fmt.Fprintf(&b, "- agent pass → %s: %s\n", s.AgentPass.Tier, oneLine(strings.Join(s.AgentPass.Reasons, "; ")))
-		}
-		b.WriteString("\n")
+	if s.AgentPass != nil {
+		v.AgentTier, v.AgentReason = s.AgentPass.Tier, s.AgentPass.Reasons
 	}
 	if s.Policy != nil {
-		fmt.Fprintf(&b, "**Policy change:** %s\n\n", s.Policy.Summary)
-		for _, f := range s.Policy.Failures {
-			fmt.Fprintf(&b, "- %s\n", oneLine(f))
-		}
-		if len(s.Policy.Failures) > 0 {
-			b.WriteString("\n")
-		}
+		v.PolicySummary, v.PolicyFailed, v.PolicyFailures = s.Policy.Summary, !s.Policy.OK, s.Policy.Failures
 	}
 	if s.Review != nil {
-		fmt.Fprintf(&b, "**Review:** %s", countBySeverity(s.Review.Findings))
-		if s.Review.Summary != "" {
-			fmt.Fprintf(&b, " — %s", oneLine(s.Review.Summary))
-		}
-		b.WriteString("\n\n")
+		v.Reviewed, v.ReviewCount, v.ReviewSummary = true, countBySeverity(s.Review.Findings), s.Review.Summary
 		if len(s.Review.Findings) > maxDiscussionFindings {
-			b.WriteString("<details><summary>Findings not posted as threads</summary>\n\n")
 			for _, f := range sortedFindings(s.Review.Findings)[maxDiscussionFindings:] {
-				fmt.Fprintf(&b, "- **%s** `%s:%d` %s\n", f.Severity, f.File, f.Line, oneLine(f.Title))
+				v.Unposted = append(v.Unposted, fmt.Sprintf("**%s** `%s:%d` %s", f.Severity, f.File, f.Line, f.Title))
 			}
-			b.WriteString("\n</details>\n\n")
 		}
 	}
 	if s.Steward != nil {
-		fmt.Fprintf(&b, "**Steward:** %s", s.Steward.Move)
-		if s.Steward.Pushed != "" {
-			fmt.Fprintf(&b, " (pushed `%s`)", short(s.Steward.Pushed))
-		}
-		b.WriteString("\n\n")
-		if s.Steward.Summary != "" {
-			b.WriteString(quote(s.Steward.Summary) + "\n\n")
-		}
+		v.StewardMove, v.StewardPushed, v.StewardSummary = s.Steward.Move, short(s.Steward.Pushed), s.Steward.Summary
 	}
 	if s.Approver != nil {
-		fmt.Fprintf(&b, "**Approver:** %s\n\n", s.Approver.Verdict)
-		for _, r := range s.Approver.Reasons {
-			fmt.Fprintf(&b, "- %s\n", oneLine(r))
-		}
-		b.WriteString("\n")
-	}
-	if s.Superseded {
-		b.WriteString("</details>\n\n")
+		v.ApproverVerdict, v.ApproverReasons = s.Approver.Verdict, s.Approver.Reasons
 	}
 	// Agent-written text must not be able to open an HTML comment.
-	return strings.ReplaceAll(b.String(), "<!--", "&lt;!--") + s.marker()
+	return strings.ReplaceAll(render.StatusComment(v), "<!--", "&lt;!--") + s.marker()
 }
 
 const maxDiscussionFindings = 10
@@ -257,14 +210,6 @@ func countBySeverity(fs []forge.Finding) string {
 
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
-}
-
-func quote(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	for i, l := range lines {
-		lines[i] = "> " + l
-	}
-	return strings.Join(lines, "\n")
 }
 
 // stripMarkers removes hidden firehose markers from a comment body, for the
