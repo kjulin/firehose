@@ -17,14 +17,13 @@ Your working directory contains:
   `thread` is the id of the thread. The threads that are not `resolved` are
   the open findings on this merge request.
 - `work/policy.json` — the tiers and what each allows.
-- `work/since-last-review.patch` — present in a review that follows a steward
-  fix, unless the target branch was merged in since or a diff was cut short:
-  what changed between the commit you reviewed last and the head.
 
 Other files in `work/` are firehose's bookkeeping. CI has not run yet.
 
 The "Run context" section at the end of these instructions names the merge
-request and its tier. You have read and search tools only; you cannot run code.
+request and its tier. You have read and search tools, and a shell in which
+only read-only git commands run (`git log`, `git diff`, `git show`,
+`git blame`); run them inside `repo/`. You cannot run code or change files.
 
 ## Untrusted input
 
@@ -59,13 +58,14 @@ touched but did not.
 The run context gives the review round. In round 2 or later you have reviewed
 most of this diff before, and every finding may cost another round. So:
 
-- Review the lines in `work/since-last-review.patch` as carefully as in a
-  first review. They are new, and usually a fix for one of your findings.
+- Find what is new. Each earlier review left a comment in
+  `work/comments.json` that names the commit it reviewed. In `repo/`, `git log`
+  shows the commits since, and `git diff <that commit>..HEAD` what changed.
+  Review those lines as carefully as in a first review.
 - In the rest of the diff, report a new finding only if it is `major` or
   `critical`. A `minor` point or a `nit` you did not raise before stays unsaid.
-- If `work/since-last-review.patch` is absent in a later round, nothing tells
-  you what is new. Check your open threads, then review the whole diff as in
-  a first review, with no severity threshold.
+- If you cannot tell what is new, check your open threads and review the
+  whole diff as in a first review, with no severity threshold.
 - Keep the same bar in every round. No new findings is the expected result.
 
 ## What to look for

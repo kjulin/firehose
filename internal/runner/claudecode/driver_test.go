@@ -699,3 +699,58 @@ func TestRunRejectsUnusableTempDir(t *testing.T) {
 		t.Errorf("temp directory not cleaned up: %v", left)
 	}
 }
+
+// The git-only profile is the read-only one plus a shell that is sandboxed
+// with no network and no write paths, and that is not allowed to run whatever
+// it likes: only the read-only git commands are.
+func TestArgsSandboxedGit(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	d := New("claude")
+	task := runner.Task{
+		Dir: "/work/run", Schema: schema, Access: runner.SandboxedGit,
+		Sandbox: runner.SandboxPolicy{DenyRead: []string{"/home/u/.ssh"}},
+	}
+	argv, err := d.Args(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := parseSettings(t, argv)
+	checkIsolation(t, argv, s)
+	if got := flag(t, argv, "--tools"); got != "Bash,Read,Grep,Glob" {
+		t.Errorf("--tools = %q", got)
+	}
+	sb := s.Sandbox
+	if sb == nil || !sb.Enabled || !sb.FailIfUnavailable || sb.AllowUnsandboxedCommands == nil || *sb.AllowUnsandboxedCommands {
+		t.Fatalf("sandbox must be on, required, with no unsandboxed escape: %+v", sb)
+	}
+	if sb.AutoAllowBashIfSandboxed {
+		t.Error("a git-only shell must not run every sandboxed command")
+	}
+	if len(sb.Filesystem.AllowWrite) != 0 || len(sb.Network.AllowedDomains) != 0 || !sb.Network.StrictAllowlist {
+		t.Errorf("no write paths and no network: %+v %+v", sb.Filesystem, sb.Network)
+	}
+	if !slices.Contains(sb.Filesystem.DenyRead, "/home/u/.ssh") {
+		t.Errorf("denyRead = %q", sb.Filesystem.DenyRead)
+	}
+	want := []string{"Bash(git log *)", "Bash(git diff *)", "Bash(git show *)", "Bash(git blame *)",
+		"Bash(git merge-base *)", "Bash(git rev-parse *)", "Bash(git ls-files *)"}
+	if !slices.Equal(s.Permissions.Allow, want) {
+		t.Errorf("allow = %q, want %q", s.Permissions.Allow, want)
+	}
+	for _, tool := range []string{"Edit", "Write"} {
+		if !slices.Contains(s.Permissions.Deny, tool) {
+			t.Errorf("%s must be denied", tool)
+		}
+	}
+	if slices.Contains(s.Permissions.Deny, "Bash") {
+		t.Error("Bash must not be denied outright")
+	}
+
+	// It takes no write paths and no network hosts.
+	for _, p := range []runner.SandboxPolicy{{WritePaths: []string{"/work/run/repo"}}, {NetworkAllow: []string{"example.org"}}} {
+		task.Sandbox = p
+		if _, err := d.Args(task); err == nil {
+			t.Errorf("accepted %+v", p)
+		}
+	}
+}

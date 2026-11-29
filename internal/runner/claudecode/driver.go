@@ -79,8 +79,16 @@ func (d *Driver) mode() string {
 
 var (
 	readOnlyTools = []string{"Read", "Grep", "Glob"}
+	gitTools      = []string{"Bash", "Read", "Grep", "Glob"}
 	fullTools     = []string{"Bash", "Read", "Edit", "Write", "Grep", "Glob"}
-	efforts       = []string{"low", "medium", "high", "xhigh", "max"}
+
+	// What a SandboxedGit shell may run without being asked, which in a
+	// headless run means: at all. Each is matched as written, so options
+	// before the subcommand (git -c, git -C) do not pass. Claude Code also
+	// runs its built-in set of read-only commands (ls, cat, grep and the
+	// like) whatever is listed here.
+	gitReadOnly = []string{"log", "diff", "show", "blame", "merge-base", "rev-parse", "ls-files"}
+	efforts     = []string{"low", "medium", "high", "xhigh", "max"}
 
 	// Never visible to sandboxed shell commands, whatever the caller strips.
 	credentialEnv = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
@@ -94,8 +102,11 @@ var (
 )
 
 func tools(a runner.Access) []string {
-	if a == runner.SandboxedFull {
+	switch a {
+	case runner.SandboxedFull:
 		return fullTools
+	case runner.SandboxedGit:
+		return gitTools
 	}
 	return readOnlyTools
 }
@@ -118,6 +129,8 @@ func tools(a runner.Access) []string {
 // SandboxedFull adds Bash, Edit and Write: Bash runs only inside the built-in
 // sandbox built from Task.Sandbox, Edit and Write only under WritePaths. Dir
 // itself and a private temp dir are always writable by sandboxed commands.
+// SandboxedGit adds Bash alone, in the same sandbox with no network and no
+// write paths, and only the read-only git commands are allowed in it.
 func (d *Driver) Args(t runner.Task) ([]string, error) { return d.args(t, nil) }
 
 // args is Args with scratch: extra directories sandboxed commands may write
@@ -125,8 +138,11 @@ func (d *Driver) Args(t runner.Task) ([]string, error) { return d.args(t, nil) }
 // the settings grant the file tools nothing there; that the tools are in fact
 // refused is not tested against the real CLI.
 func (d *Driver) args(t runner.Task, scratch []string) ([]string, error) {
-	if t.Access != runner.ReadOnly && t.Access != runner.SandboxedFull {
+	if t.Access != runner.ReadOnly && !t.Access.Sandboxed() {
 		return nil, fmt.Errorf("claude-code: unknown access profile %d", t.Access)
+	}
+	if t.Access == runner.SandboxedGit && len(t.Sandbox.WritePaths)+len(t.Sandbox.NetworkAllow) > 0 {
+		return nil, errors.New("claude-code: a git-only shell takes no write paths and no network hosts")
 	}
 	if !filepath.IsAbs(t.Dir) {
 		return nil, fmt.Errorf("claude-code: task dir %q must be absolute", t.Dir)
@@ -198,8 +214,11 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 	hide(credentialsFile())
 
 	deny := []string{"WebFetch", "WebSearch", "Agent", "Task", "NotebookEdit"}
-	if t.Access == runner.ReadOnly {
+	switch t.Access {
+	case runner.ReadOnly:
 		deny = append(deny, "Bash", "Edit", "Write")
+	case runner.SandboxedGit:
+		deny = append(deny, "Edit", "Write")
 	}
 	perms := map[string]any{
 		"defaultMode":                  "dontAsk",
@@ -208,7 +227,7 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 	s := map[string]any{"disableAllHooks": true, "permissions": perms}
 
 	var addDirs []string
-	if t.Access == runner.SandboxedFull {
+	if t.Access.Sandboxed() {
 		for _, h := range p.NetworkAllow {
 			if strings.TrimSpace(h) == "" {
 				return "", nil, errors.New("claude-code: empty host in network allowlist")
@@ -219,6 +238,11 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 			allow = append(allow, "Edit("+rulePath(w)+"/**)")
 			if w != t.Dir && !strings.HasPrefix(w, t.Dir+"/") {
 				addDirs = append(addDirs, w)
+			}
+		}
+		if t.Access == runner.SandboxedGit {
+			for _, sub := range gitReadOnly {
+				allow = append(allow, "Bash(git "+sub+" *)")
 			}
 		}
 		perms["allow"] = orEmpty(allow)
@@ -242,7 +266,9 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 			"enabled":                  true,
 			"failIfUnavailable":        true,
 			"allowUnsandboxedCommands": false,
-			"autoAllowBashIfSandboxed": true,
+			// A full shell runs whatever it likes inside the sandbox. A
+			// git-only shell is held to the allow rules above.
+			"autoAllowBashIfSandboxed": t.Access == runner.SandboxedFull,
 			"excludedCommands":         []string{},
 			"filesystem": map[string]any{
 				"allowWrite": orEmpty(slices.Concat(p.WritePaths, scratch)),

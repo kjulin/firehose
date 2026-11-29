@@ -26,6 +26,17 @@ func (it *iteration) review() *end {
 	} else if esc != "" {
 		return it.needsPerson(esc)
 	}
+	// The reviewer had a shell, and its sandbox lets a command write in the
+	// run directory. The later agents must see the commit, not what a command
+	// left in the checkout; the work directory is checked before each agent.
+	if changed, err := it.run.Changed(it.ctx); err != nil {
+		return it.fail(err)
+	} else if len(changed) > 0 {
+		ev.Infof("gate", "the reviewer left %d changed files in the checkout; they are discarded", len(changed))
+		if err := it.run.Reset(it.ctx); err != nil {
+			return it.fail(err)
+		}
+	}
 	resolved, err := it.ownOpenThreads(answer.Resolved)
 	if err != nil {
 		return it.fail(err)

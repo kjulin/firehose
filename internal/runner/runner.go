@@ -27,7 +27,16 @@ const (
 	// SandboxedFull: all tools including a shell, confined by Task.Sandbox.
 	// The driver must refuse to start if the sandbox is unavailable.
 	SandboxedFull
+	// SandboxedGit: ReadOnly plus a shell for looking at the history with
+	// git. The shell runs in the sandbox with no network and nothing to write
+	// to but Task.Dir; of Task.Sandbox only DenyRead applies. The driver
+	// allows read-only git commands. That allowlist is a convenience, not the
+	// boundary: the sandbox is.
+	SandboxedGit
 )
+
+// Sandboxed reports whether a runs commands in the sandbox.
+func (a Access) Sandboxed() bool { return a == SandboxedFull || a == SandboxedGit }
 
 // SandboxPolicy confines a SandboxedFull agent.
 type SandboxPolicy struct {

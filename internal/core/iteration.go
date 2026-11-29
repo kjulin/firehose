@@ -243,6 +243,12 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 			}),
 		}
 	}
+	if role == runner.RoleReviewer {
+		// A shell for git only, to look at the history of the branch. It
+		// cannot reach the network or write outside the run directory.
+		t.Access = runner.SandboxedGit
+		t.Sandbox = runner.SandboxPolicy{DenyRead: it.DenyRead}
+	}
 	if role != runner.RoleSteward {
 		ev.Infof(step, "%s started (%s%s)", role, rn.Name(), prefixIf(", ", spec.Model))
 	}

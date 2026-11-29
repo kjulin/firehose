@@ -287,8 +287,31 @@ func TestPostFinding(t *testing.T) {
 		t.Errorf("review comment body: %v", b)
 	}
 
-	// A line outside the diff falls back to a conversation comment.
-	g.on("POST "+prAPI+"/comments", reply(422, `{"message":"Validation Failed","errors":[{"field":"line"}]}`))
+	// A line outside the diff: a review comment on the file, still a thread.
+	var posted []map[string]any
+	g.on("POST "+prAPI+"/comments", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		b := g.bodies["POST "+prAPI+"/comments"]
+		posted = append(posted, b)
+		g.mu.Unlock()
+		if b["subject_type"] == "file" {
+			w.WriteHeader(201)
+			w.Write([]byte(`{}`))
+			return
+		}
+		w.WriteHeader(422)
+		w.Write([]byte(`{"message":"Validation Failed","errors":[{"field":"line"}]}`))
+	})
+	if err := g.PostFinding(ctx, ref, sha, f, "body"); err != nil {
+		t.Fatal(err)
+	}
+	if len(posted) != 2 || posted[1]["subject_type"] != "file" || posted[1]["path"] != "a.go" || posted[1]["commit_id"] != sha ||
+		posted[1]["body"] != "`a.go:3` — body" || posted[1]["line"] != nil {
+		t.Errorf("file comment: %v", posted)
+	}
+
+	// A file that is not in the diff at all: a conversation comment.
+	g.on("POST "+prAPI+"/comments", reply(422, `{"message":"Validation Failed","errors":[{"field":"path"}]}`))
 	g.on("POST "+repo+"/issues/7/comments", reply(201, `{}`))
 	if err := g.PostFinding(ctx, ref, sha, f, "body"); err != nil {
 		t.Fatal(err)
