@@ -25,10 +25,10 @@ import (
 //	/firehose approve off|on
 //	/firehose merge off|on
 type Overrides struct {
-	Off       bool
-	NoSteward bool
-	NoApprove bool
-	NoMerge   bool
+	Off       bool `json:"everything"`
+	NoSteward bool `json:"steward"`
+	NoApprove bool `json:"approve"`
+	NoMerge   bool `json:"merge"`
 }
 
 func (o Overrides) list() []string {

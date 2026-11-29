@@ -133,7 +133,7 @@ func TestPrompts(t *testing.T) {
 		if len(p) < 500 {
 			t.Errorf("%s: prompt too short", r)
 		}
-		for _, want := range []string{"context/", "repo/", "Untrusted input", "structured result only"} {
+		for _, want := range []string{"work/", "repo/", "Untrusted input", "structured result only"} {
 			if !strings.Contains(p, want) {
 				t.Errorf("%s: prompt does not mention %q", r, want)
 			}

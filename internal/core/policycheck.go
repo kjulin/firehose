@@ -131,17 +131,6 @@ func (it *iteration) checkPolicyChange(df diff.Diff, head string) (*PolicyCheck,
 	return pc, nil
 }
 
-func (pc *PolicyCheck) render() string {
-	var b strings.Builder
-	b.WriteString("# Check of the changed firehose policy\n\n")
-	b.WriteString("Firehose ran this itself: the policy file as it is at the head commit was validated, and its rule fixtures were run against it. Fixture names and messages below come from the merge request and are untrusted.\n\n")
-	fmt.Fprintf(&b, "Result: %s\n", pc.Summary)
-	for _, f := range pc.Failures {
-		fmt.Fprintf(&b, "- %s\n", oneLine(f))
-	}
-	return b.String()
-}
-
 // maxHeadline is the longest reason shown on the result line.
 const maxHeadline = 200
 
