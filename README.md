@@ -126,6 +126,29 @@ A run that fails is tried again after 2 and then 8 minutes, three runs in all, a
 
 The watcher holds the forge token and starts the agents, so run it under an account of its own on a machine you trust, with firehose's own forge identity.
 
+## Running from GitHub Actions
+
+Instead of a watcher, a workflow can run one iteration when a pull request is opened, when commits are pushed to it, and when the opt-in label is added. This repository's own workflow is [`.github/workflows/firehose.yml`](.github/workflows/firehose.yml); copy it and replace the build step with an install of a released firehose.
+
+It needs two repository secrets: the forge token, and one of the two credentials for Claude Code.
+
+| Secret | What |
+|---|---|
+| `FIREHOSE_GITHUB_TOKEN` | The token of firehose's own account. The workflow's built-in token will not do: pushes made with it do not start workflows, so a fix by the steward would not be followed by CI or by the next iteration. |
+| `ANTHROPIC_API_KEY` | An Anthropic API key. Used when both credentials are set. Can carry a spending limit and is not tied to a person; the choice for a team. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | A token for a Claude subscription, made with `claude setup-token`. Every run then counts against that person's usage limits, and a run that reaches the limit fails. Check that your plan allows this use. |
+
+What matters in the workflow, if you write your own:
+
+- **Use `pull_request_target`, not `pull_request`.** The job holds both secrets. With `pull_request` the workflow file is taken from the pull request, and its author could change it to print them. With `pull_request_target` it is always the one on the default branch. For the same reason, never check out or build the pull request's code in the job: firehose fetches it itself and only the sandboxed steward runs it.
+- **Exit codes 10 and 20 are results.** Treat them as success, or a fix that was pushed and an escalation show up as a failed job.
+- **Firehose does not wait for itself.** It leaves the checks of its own workflow out when it reads CI. For that to work, the workflow must have exactly one job, and the token firehose uses must be able to read workflow runs.
+- Run it or a watcher on a repository, not both: they would start iterations on the same pull request at the same time.
+
+Not covered by these three events: a comment or review by a person, a CI job that is run again, an edited description, marking a draft ready for review, reopening, and changing the base branch. A push, or removing and adding the label, starts a new iteration.
+
+Pin the actions to a commit and Claude Code to a version, as the workflow here does: the job holds both secrets.
+
 ## Where to see it on the merge request
 
 - **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI. When firehose runs as a GitHub Actions job on a pull request of the same repository, it also leaves out the check of its own workflow run, and those of other runs of that workflow file started by `pull_request_target`, so that it does not wait for itself. The workflow that runs firehose must have no other job: firehose cannot tell a sibling job from its own, and stops with an error instead of ignoring it.
