@@ -116,6 +116,7 @@ type iteration struct {
 	base      string
 	st        *State
 	prior     float64 // spend recorded on other SHAs of this MR
+	round     int     // which review of this MR this is, counting reviews of earlier commits; 1 for the first
 	over      Overrides
 	observe   bool
 	started   time.Time
@@ -388,7 +389,11 @@ func (it *iteration) iterate() (Outcome, error) {
 		return out, err
 	}
 
-	// ---- Review: once per SHA.
+	// ---- Review: once per SHA. A later round is told what changed since the
+	// last one, so that it does not review the whole change from scratch.
+	if err = it.reviewRound(states, head); err != nil {
+		return out, err
+	}
 	if it.st.Review == nil {
 		var rres roles.ReviewResult
 		if esc, err := it.agent(runner.RoleReviewer, "review", roles.Schema(runner.RoleReviewer), &rres); err != nil {
@@ -400,6 +405,8 @@ func (it *iteration) iterate() (Outcome, error) {
 			rres.Findings = []forge.Finding{}
 		}
 		it.st.Review = &Review{Summary: rres.Summary, Findings: rres.Findings}
+		it.st.Base = it.base
+		it.st.Truncated = workspace.Truncated(patch)
 		if err = it.postFindings(comments); err != nil {
 			it.st.Review = nil // threads are incomplete: a rerun on this commit must review and post again
 			return out, err
@@ -500,6 +507,11 @@ func (it *iteration) iterate() (Outcome, error) {
 		if err = it.run.Reset(ctx); err != nil {
 			return out, err
 		}
+		// The approver judges what the steward left open against the steward's
+		// own account of it; comments.md was rendered before the steward ran.
+		if err = it.writeContext(map[string]string{"proposal.md": sres.Summary}); err != nil {
+			return out, err
+		}
 
 		// Deterministic eligibility. No agent call if a hard condition fails.
 		hard, aboveCeiling := it.eligibility(ci, comments, tier)
@@ -536,6 +548,7 @@ func (it *iteration) iterate() (Outcome, error) {
 			if err = it.save(); err != nil {
 				return out, err
 			}
+			delete(it.files, "proposal.md") // for the approver only
 			rej := "# The approver rejected your approval proposal\n\nFix these or escalate. You cannot propose again for this commit.\n\n- " + strings.Join(ares.Reasons, "\n- ") + "\n"
 			if err = it.writeContext(map[string]string{"rejection.md": rej}); err != nil {
 				return out, err
@@ -545,6 +558,46 @@ func (it *iteration) iterate() (Outcome, error) {
 			return it.escalate(out, "approver escalated: "+orDefault(strings.Join(ares.Reasons, "; "), "no reason given"))
 		}
 	}
+}
+
+// reviewRound sets it.round from the reviews recorded for earlier commits of
+// this merge request, and writes the diff since the closest reviewed ancestor
+// of head as a context file. After a force-push no reviewed commit may be an
+// ancestor; the round still counts, and the file is left out. A commit that
+// was reviewed against another base (the target branch was merged in, or the
+// merge request was retargeted) is no starting point either: the diff from it
+// to head is not the unreviewed part of the merge request. Nor is a commit
+// whose review saw a truncated diff.patch. When the diff since the last review
+// is itself truncated, the file is left out: the reviewer must not take the
+// lines that were cut off for lines it has reviewed.
+func (it *iteration) reviewRound(states map[string]*State, head string) error {
+	it.round = 1
+	last, dist := "", 0
+	for sha, s := range states {
+		if sha == head || s.Review == nil {
+			continue
+		}
+		it.round++
+		if s.Base != it.base || s.Truncated {
+			continue
+		}
+		if n, ok := it.repo.CommitsSince(it.ctx, sha, head); ok && (last == "" || n < dist) {
+			last, dist = sha, n
+		}
+	}
+	if last == "" {
+		return nil
+	}
+	patch, err := it.repo.Patch(it.ctx, last, head)
+	if err != nil {
+		return err
+	}
+	if workspace.Truncated(patch) {
+		it.Events.Infof("review", "round %d: the diff since %s is truncated and is left out", it.round, short(last))
+		return nil
+	}
+	it.Events.Infof("review", "round %d: last reviewed at %s, %d commit(s) since", it.round, short(last), dist)
+	return it.writeContext(map[string]string{"since-last-review.patch": string(patch)})
 }
 
 // eligibility is the deterministic gate in front of the approver. hard lists
@@ -1047,6 +1100,9 @@ func (it *iteration) runContext() string {
 	fmt.Fprintf(&b, "- Head SHA: %s\n", it.cr.HeadSHA)
 	if it.st.Tier != "" {
 		fmt.Fprintf(&b, "- Risk tier: %s (tiers, lowest to highest: %s)\n", it.st.Tier, strings.Join(it.policy.Tiers, ", "))
+	}
+	if it.round > 0 {
+		fmt.Fprintf(&b, "- Review round: %d\n", it.round)
 	}
 	var names []string
 	for name := range it.files {

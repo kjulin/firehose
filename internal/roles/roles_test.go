@@ -138,7 +138,7 @@ func TestPrompts(t *testing.T) {
 				t.Errorf("%s: prompt does not mention %q", r, want)
 			}
 		}
-		if n := strings.Count(p, "\n"); n > 110 {
+		if n := strings.Count(p, "\n"); n > 130 {
 			t.Errorf("%s: prompt has %d lines", r, n)
 		}
 	}

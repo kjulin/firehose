@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -211,9 +212,42 @@ func (r *Repo) Patch(ctx context.Context, base, head string) ([]byte, error) {
 	if len(out) > MaxPatchBytes {
 		out = out[:MaxPatchBytes]
 		out = out[:bytes.LastIndexByte(out, '\n')+1]
-		out = fmt.Appendf(out, "[firehose: diff truncated at %d bytes]\n", MaxPatchBytes)
+		out = append(out, truncationMarker()...)
 	}
 	return out, nil
+}
+
+func truncationMarker() []byte {
+	return fmt.Appendf(nil, "[firehose: diff truncated at %d bytes]\n", MaxPatchBytes)
+}
+
+// Truncated reports whether patch, as returned by Patch, was cut at
+// MaxPatchBytes. A complete diff cannot end in the marker line: a line of
+// diff content starts with a space, "+", "-" or "\".
+func Truncated(patch []byte) bool {
+	m := truncationMarker()
+	return bytes.Equal(patch, m) || bytes.HasSuffix(patch, append([]byte("\n"), m...))
+}
+
+// CommitsSince returns how many commits head has on top of anc. ok is false
+// when anc is not in the mirror or is not an ancestor of head, for example
+// after a force-push.
+func (r *Repo) CommitsSince(ctx context.Context, anc, head string) (n int, ok bool) {
+	if checkRev(anc, head) != nil || !r.Has(ctx, anc) {
+		return 0, false
+	}
+	g := r.git()
+	if _, err := g.run(ctx, "merge-base", "--is-ancestor", anc, head); err != nil {
+		return 0, false
+	}
+	out, err := g.text(ctx, "rev-list", "--count", anc+".."+head, "--")
+	if err != nil {
+		return 0, false
+	}
+	if n, err = strconv.Atoi(out); err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 var trailerKey = regexp.MustCompile(`^[A-Za-z0-9-]+$`)

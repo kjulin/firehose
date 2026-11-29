@@ -208,6 +208,12 @@ func TestMergeBasePatchCountTrailer(t *testing.T) {
 	if last := lines[len(lines)-1]; !strings.Contains(last, "diff truncated") || len(patch) > MaxPatchBytes+100 {
 		t.Errorf("truncated patch: len %d, last line %q", len(patch), last)
 	}
+	if !Truncated(patch) {
+		t.Error("Truncated is false for a truncated patch")
+	}
+	if small, err := f.open().Patch(ctx, base, "feature"); err != nil || Truncated(small) || Truncated(nil) {
+		t.Errorf("Truncated is true for a complete or an empty patch (%v)", err)
+	}
 	if prev := lines[len(lines)-2]; len(prev) != 100 {
 		t.Errorf("not cut at a line boundary: %q", prev)
 	}
@@ -621,6 +627,42 @@ func TestLockMR(t *testing.T) {
 		t.Fatalf("lock after unlock: %v", err)
 	}
 	again()
+}
+
+func TestCommitsSince(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	first := f.git(f.seed, "rev-parse", "HEAD")
+	f.write("a.txt", "two\n")
+	second := f.commit("second")
+	f.write("a.txt", "three\n")
+	third := f.commit("third")
+	// A commit that is in the mirror but not in the history of main.
+	f.git(f.seed, "checkout", "-q", "-b", "side", first)
+	f.write("b.txt", "side\n")
+	f.git(f.seed, "add", "-A")
+	f.git(f.seed, "commit", "-q", "-m", "side")
+	f.git(f.seed, "push", "-q", "origin", "side")
+	side := f.git(f.seed, "rev-parse", "HEAD")
+	r := f.open()
+
+	tests := []struct {
+		name, anc, head string
+		n               int
+		ok              bool
+	}{
+		{"two behind", first, third, 2, true},
+		{"one behind", second, third, 1, true},
+		{"same commit", third, third, 0, true},
+		{"descendant is not an ancestor", third, first, 0, false},
+		{"other branch", side, third, 0, false},
+		{"unknown commit", strings.Repeat("ab", 20), third, 0, false},
+		{"not a revision", "--all", third, 0, false},
+	}
+	for _, tt := range tests {
+		if n, ok := r.CommitsSince(ctx, tt.anc, tt.head); n != tt.n || ok != tt.ok {
+			t.Errorf("%s: CommitsSince = %d, %v; want %d, %v", tt.name, n, ok, tt.n, tt.ok)
+		}
+	}
 }
 
 func TestListDir(t *testing.T) {

@@ -22,9 +22,9 @@ flowchart LR
 `firehose run <merge request URL>` performs one iteration on the current head commit:
 
 1. **Classify.** Rules written in [CEL](https://cel.dev) map facts about the diff to a risk tier. The highest tier that fires wins. An optional agent pass may raise the tier, never lower it.
-2. **Review.** An agent reviews the diff and posts findings as threads.
+2. **Review.** An agent reviews the diff and posts findings as threads. After a push it checks its earlier findings and what changed since, and raises something new elsewhere only if it is major.
 3. **Wait for CI** on the head commit.
-4. **Steward.** An agent with a sandboxed shell picks one move: fix, propose approval, or escalate.
+4. **Steward.** An agent with a sandboxed shell picks one move: fix, propose approval, or escalate. It must fix critical and major findings; it may propose with minor findings and nits listed as open.
 5. **Approver.** On a proposal, a deterministic gate runs first, then an independent agent judges the change.
 
 The iteration ends in one of these results:

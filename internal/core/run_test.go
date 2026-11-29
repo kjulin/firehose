@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,6 +203,257 @@ func TestApproveOnlyAboveMergeCeiling(t *testing.T) {
 	e.mustRun(Approved)
 	if len(e.runner.Calls) != before || len(e.forge.Approved) != 1 {
 		t.Fatal("agents ran again after approval")
+	}
+}
+
+// A later review is told which round it is and gets the diff since the commit
+// that was reviewed last; the first review gets neither.
+func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, nil)
+	var prompts, since []string
+	look := fakerunner.Response{
+		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Do: func(task runner.Task) error {
+			prompts = append(prompts, task.Prompt)
+			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "since-last-review.patch"))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			since = append(since, string(b))
+			return nil
+		},
+	}
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{look, look}
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	out := e.mustRun(Pushed)
+	e.forge.SetHead(out.NewSHA)
+	e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+
+	if len(prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(prompts))
+	}
+	if !strings.Contains(prompts[0], "- Review round: 1\n") || since[0] != "" {
+		t.Errorf("first review: since-last-review = %q, prompt tail:\n%s", since[0], prompts[0][len(prompts[0])-400:])
+	}
+	if !strings.Contains(prompts[1], "- Review round: 2\n") || !strings.Contains(prompts[1], "context/since-last-review.patch") {
+		t.Errorf("second review: prompt tail:\n%s", prompts[1][len(prompts[1])-400:])
+	}
+	// Only the steward's change, not the whole merge request.
+	if !strings.Contains(since[1], "+three") || strings.Contains(since[1], "+two") {
+		t.Errorf("since-last-review.patch = %q", since[1])
+	}
+}
+
+// lookingReviewer scripts n reviews without findings and records, for each,
+// the prompt and the content of since-last-review.patch ("" when absent).
+func lookingReviewer(e *env, n int) (prompts, since *[]string) {
+	prompts, since = new([]string), new([]string)
+	look := fakerunner.Response{
+		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Do: func(task runner.Task) error {
+			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "since-last-review.patch"))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			*prompts = append(*prompts, task.Prompt)
+			*since = append(*since, string(b))
+			return nil
+		},
+	}
+	var script []fakerunner.Response
+	for range n {
+		script = append(script, look)
+	}
+	e.runner.Script[runner.RoleReviewer] = script
+	return prompts, since
+}
+
+// After a force-push the reviewed commit is no ancestor of the head: the round
+// still counts, and there is no since-last-review.patch.
+func TestReviewRoundAfterForcePushHasNoDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 2)
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}},
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.mustRun(Escalated)
+
+	write(t, filepath.Join(e.seed, "src/a.txt"), "one\nrewritten\n")
+	git(t, e.seed, "add", "-A")
+	git(t, e.seed, "commit", "--amend", "-m", "rewritten")
+	forced := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", "--force", e.remote, "feature")
+	e.forge.SetHead(forced)
+	e.forge.CI[forced] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
+	}
+}
+
+// With several reviewed ancestors the diff starts at the closest one.
+func TestReviewRoundDiffStartsAtTheClosestReviewedCommit(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 3)
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"), fixResponse(t, "src/a.txt", "one\ntwo\nthree\nfour\n"),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	for i := range 2 {
+		out := e.mustRun(Pushed)
+		e.forge.SetHead(out.NewSHA)
+		e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: fmt.Sprint(i + 2)}}
+	}
+	e.mustRun(Merged)
+
+	if len(*prompts) != 3 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	if p := (*prompts)[2]; !strings.Contains(p, "- Review round: 3\n") {
+		t.Errorf("third review is not round 3; prompt tail:\n%s", p[len(p)-400:])
+	}
+	// Only the second fix, not everything since the first review.
+	if s := (*since)[2]; !strings.Contains(s, "+four") || strings.Contains(s, "+three") {
+		t.Errorf("since-last-review.patch = %q", s)
+	}
+}
+
+// After the target branch is merged into the source branch the base of the
+// merge request has moved: the diff since the last review would hold the
+// target branch's changes, so the file is left out and the round still counts.
+func TestReviewRoundAfterMergeOfTargetHasNoDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 2)
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}},
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.mustRun(Escalated)
+
+	git(t, e.seed, "checkout", "main")
+	write(t, filepath.Join(e.seed, "src/b.txt"), "from main\n")
+	git(t, e.seed, "add", "-A")
+	git(t, e.seed, "commit", "-m", "on main")
+	git(t, e.seed, "checkout", "feature")
+	git(t, e.seed, "merge", "--no-ff", "-m", "merge main", "main")
+	merged := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", e.remote, "main", "feature")
+	e.forge.SetHead(merged)
+	e.forge.CI[merged] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
+	}
+}
+
+// A truncated diff since the last review is not handed to the reviewer: the
+// lines that were cut off would count as reviewed.
+func TestReviewRoundWithTruncatedDiffSinceTheLastReviewHasNone(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 2)
+	big := strings.Repeat(strings.Repeat("x", 99)+"\n", workspace.MaxPatchBytes/100+100)
+	e.steward(fixResponse(t, "src/a.txt", big),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	out := e.mustRun(Pushed)
+	e.forge.SetHead(out.NewSHA)
+	e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Escalated) // the big file makes the tier high
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch has %d bytes; prompt tail:\n%s", len((*since)[1]), p[len(p)-400:])
+	}
+}
+
+// A commit whose review saw a truncated diff.patch is no starting point for
+// the diff since the last review: that review did not see the whole change.
+func TestReviewRoundAfterATruncatedReviewHasNoDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, func(dir string) {
+		write(t, filepath.Join(dir, "src/a.txt"), strings.Repeat(strings.Repeat("x", 99)+"\n", workspace.MaxPatchBytes/100+100))
+		write(t, filepath.Join(dir, "src/b.txt"), "unseen\n")
+	})
+	prompts, since := lookingReviewer(e, 2)
+	e.steward(fixResponse(t, "src/b.txt", "unseen\nmore\n"),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	out := e.mustRun(Pushed)
+	e.forge.SetHead(out.NewSHA)
+	e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Escalated) // the big file makes the tier high
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
+	}
+}
+
+// The approver gets the steward's proposal for the commit it judges; the
+// steward of a rejection round does not.
+func TestApproverGetsTheStewardsProposal(t *testing.T) {
+	e := newEnv(t, nil)
+	var proposal string
+	var leaked bool
+	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
+		Output: map[string]any{"verdict": "reject", "reasons": []string{"no"}, "fixable": true},
+		Do: func(task runner.Task) error {
+			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "proposal.md"))
+			proposal = string(b)
+			if err == nil && !strings.Contains(task.Prompt, "context/proposal.md") {
+				err = errors.New("proposal.md is not in the run context")
+			}
+			return err
+		},
+	}}
+	e.steward(
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "open: minor X, effect Y", "commit_message": ""}},
+		fakerunner.Response{
+			Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
+			Do: func(task runner.Task) error {
+				// An error returned here would only become the escalation
+				// that this test expects anyway.
+				_, err := os.Stat(filepath.Join(task.Dir, "context", "proposal.md"))
+				leaked = !errors.Is(err, fs.ErrNotExist)
+				return nil
+			},
+		},
+	)
+	e.mustRun(Escalated)
+	if proposal != "open: minor X, effect Y" {
+		t.Errorf("proposal.md = %q", proposal)
+	}
+	if e.calls(runner.RoleSteward) != 2 {
+		t.Fatalf("steward calls %d", e.calls(runner.RoleSteward))
+	}
+	if leaked {
+		t.Error("proposal.md in the steward's context of the rejection round")
 	}
 }
 
