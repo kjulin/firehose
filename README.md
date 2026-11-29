@@ -65,7 +65,7 @@ It walks through these steps, and the first four need no new token or account, o
 3. Open a merge request with the policy.
 4. Dry-run firehose on that merge request. It writes nothing; expect the top tier and an escalation, because a change to the policy is always for a human.
 5. Choose how firehose will run: for yourself, or for a team.
-6. Set that up.
+6. Set that up: a watcher under your own login, or a workflow or a watcher with an account of firehose's own.
 
 A second skill, `firehose-policy`, helps tune the rules later and explains results. To do the same steps without the skills, see [Setting up by hand](docs/manual-setup.md).
 
