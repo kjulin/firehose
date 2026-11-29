@@ -62,11 +62,13 @@ type loop struct {
 	active map[forge.ChangeRef]bool
 	slots  chan struct{}
 	wg     sync.WaitGroup
+	failed int // lists, checks and runs that failed; what Once reports
 }
 
 // Loop polls until ctx is cancelled, then waits for running iterations to
 // stop and returns nil. With cfg.Once it returns after one poll and the
-// iterations that poll started.
+// iterations that poll started, with an error if listing, a check or a run
+// failed.
 func Loop(ctx context.Context, cfg Config, ops Ops) error {
 	if cfg.Interval <= 0 {
 		cfg.Interval = time.Minute
@@ -94,6 +96,15 @@ func Loop(ctx context.Context, cfg Config, ops Ops) error {
 	for {
 		l.poll(ctx)
 		if cfg.Once {
+			// A cron job has only the exit code to go by.
+			l.wg.Wait()
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			// What a stop caused was not counted, so what is counted failed
+			// before it.
+			if l.failed > 0 {
+				return fmt.Errorf("watch: %d of the steps above failed", l.failed)
+			}
 			return nil
 		}
 		select {
@@ -110,6 +121,7 @@ func (l *loop) poll(ctx context.Context) {
 	if listErr != nil {
 		if ctx.Err() == nil {
 			l.cfg.Log("could not list merge requests: %v", listErr)
+			l.fail()
 		}
 		if len(refs) == 0 {
 			return
@@ -128,6 +140,7 @@ func (l *loop) poll(ctx context.Context) {
 		if err != nil {
 			if ctx.Err() == nil {
 				l.cfg.Log("%s: could not check: %v", name(ref), err)
+				l.fail()
 			}
 			continue
 		}
@@ -154,6 +167,7 @@ func (l *loop) poll(ctx context.Context) {
 				<-l.slots
 				if err != nil && ctx.Err() == nil {
 					l.cfg.Log("%s: could not check: %v", name(ref), err)
+					l.fail()
 				}
 				continue
 			}
@@ -174,6 +188,12 @@ func (l *loop) poll(ctx context.Context) {
 		}
 	}
 	l.mu.Unlock()
+}
+
+func (l *loop) fail() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.failed++
 }
 
 func (l *loop) busy(ref forge.ChangeRef) bool {
@@ -236,6 +256,7 @@ func (l *loop) start(ctx context.Context, ref forge.ChangeRef, due core.Due) {
 			wait := l.cfg.Backoff << (2 * (m.fails - 1))
 			m.next = l.cfg.now().Add(wait)
 			l.cfg.Log("%s: run failed (%d of %d): %v", name(ref), m.fails, l.cfg.MaxAttempts, err)
+			l.failed++
 		default:
 			m.fails, m.next = 0, time.Time{}
 			// A skip leaves nothing on the merge request to compare with.
