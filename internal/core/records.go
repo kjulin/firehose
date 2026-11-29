@@ -175,19 +175,19 @@ func newCIRec(ci forge.CIStatus) ciRec {
 
 // stewardRec is the steward's move.
 type stewardRec struct {
-	Move          string   `json:"move"` // fix | propose | escalate
+	Move          string   `json:"move"` // fix | escalate
 	Summary       string   `json:"summary"`
 	CommitMessage string   `json:"commit_message,omitempty"`
 	Changed       []string `json:"changed_files"`    // what it left changed in the checkout
 	Pushed        string   `json:"pushed,omitempty"` // the commit firehose made of a fix
 }
 
-// approverRec is the approver's verdict on the steward's proposal.
+// approverRec is the approver's verdict on the commit.
 type approverRec struct {
 	Verdict  string   `json:"verdict"` // approve | reject | escalate
 	Reasons  []string `json:"reasons"`
 	Fixable  bool     `json:"fixable"`
-	Advisory bool     `json:"advisory,omitempty"` // the tier is above what firehose may approve; the verdict decides nothing
+	Advisory bool     `json:"advisory,omitempty"` // an approval would not count: only a person can approve this
 }
 
 type spendRec struct {

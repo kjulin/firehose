@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "required": ["move", "summary", "commit_message"],
   "properties": {
-    "move": {"type": "string", "enum": ["fix", "propose", "escalate"]},
+    "move": {"type": "string", "enum": ["fix", "escalate"]},
     "summary": {
       "type": "string",
       "minLength": 1,

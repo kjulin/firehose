@@ -10,11 +10,16 @@ flowchart LR
         CR["Rules<br/>set the risk tier"] --> CA["Agent<br/>may raise it"]
     end
 
-    CA --> R["Reviewer<br/>agent"] --> S["Steward<br/>agent"] --> AR
+    CA --> R["Reviewer<br/>agent"] --> AR
 
     subgraph AP ["Approver"]
-        AR["Rules<br/>is approval allowed"] --> AA["Agent<br/>may still say no"]
+        AR["Rules<br/>is approval allowed"] --> AA["Agent<br/>is it ready to merge"]
     end
+
+    AA -- "ready" --> M["Approve<br/>and merge"]
+    AA -- "not ready" --> S["Steward<br/>agent"]
+    AR -- "CI failed,<br/>open thread" --> S
+    S -- "pushes a fix" --> CR
 ```
 
 ## How it works
@@ -24,8 +29,8 @@ flowchart LR
 1. **Classify.** Rules written in [CEL](https://cel.dev) map facts about the diff to a risk tier. The highest tier that fires wins. An optional agent pass may raise the tier, never lower it.
 2. **Review.** An agent reviews the diff and posts findings as threads. After a push it checks its earlier findings and what changed since, and raises something new elsewhere only if it is major.
 3. **Wait for CI** on the head commit.
-4. **Steward.** An agent with a sandboxed shell picks one move: fix, propose approval, or escalate. It must fix critical and major findings; it may propose with minor findings and nits listed as open.
-5. **Approver.** On a proposal, a deterministic gate runs first, then an independent agent judges the change.
+4. **Approver.** Is this commit ready to merge? A deterministic gate runs first: failed CI or an open thread from a person means no, without asking an agent. Otherwise an independent, read-only agent judges the change and the findings. If it approves, firehose approves and merges as far as the tier allows.
+5. **Steward.** Only when the commit is not ready. An agent with a sandboxed shell fixes what stands in the way and firehose pushes the fix, or it says what it needs from a person.
 
 The iteration ends in one of these results:
 

@@ -76,15 +76,15 @@ func StatusComment(s Status) string {
 	if s.Reviewed {
 		facts = append(facts, "review: "+s.ReviewCount)
 	}
+	if s.ApproverVerdict != "" {
+		facts = append(facts, "approver: "+s.ApproverVerdict)
+	}
 	if s.StewardMove != "" {
 		f := "steward: " + s.StewardMove
 		if s.StewardPushed != "" {
 			f += " (pushed `" + s.StewardPushed + "`)"
 		}
 		facts = append(facts, f)
-	}
-	if s.ApproverVerdict != "" {
-		facts = append(facts, "approver: "+s.ApproverVerdict)
 	}
 	if len(facts) > 0 {
 		b.WriteString(strings.Join(facts, " · ") + "\n\n")
@@ -122,11 +122,11 @@ func StatusComment(s Status) string {
 		}
 		fold(&b, "Review", body)
 	}
-	if s.StewardMove != "" {
-		fold(&b, "Steward", s.StewardSummary)
-	}
 	if s.ApproverVerdict != "" {
 		fold(&b, "Approver", bullets(s.ApproverReasons))
+	}
+	if s.StewardMove != "" {
+		fold(&b, "Steward", s.StewardSummary)
 	}
 	if s.Superseded {
 		b.WriteString("</details>\n\n")

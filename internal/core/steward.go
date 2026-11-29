@@ -11,41 +11,60 @@ import (
 	"github.com/kjulin/firehose/internal/workspace"
 )
 
-// The moves of the steward that keep the pipeline going. Its third move, to
-// escalate, ends the iteration inside the stage.
 const (
-	moveFix     = "fix"
-	movePropose = "propose"
+	moveFix      = "fix"
+	moveEscalate = "escalate"
 )
 
-// steward has the steward agent look at everything between this commit and a
-// merge and pick one move. It writes the move and the steward's account of
-// it, and returns the move: a fix to be pushed, or a proposal for approval.
-func (it *iteration) steward() (move string, e *end) {
+// steward runs when the commit is not ready to merge: CI failed, a person
+// left a thread open, or the approver rejected it. The steward agent either
+// fixes that, and firehose pushes the fix, or says what it needs from a
+// person. It is not asked when firehose could not push a fix anyway.
+func (it *iteration) steward() *end {
 	ctx, ev := it.ctx, it.Events
-	var pol policyRec
-	if err := it.work.must(filePolicy, &pol); err != nil {
-		return "", it.fail(err)
+	// The approver took time, and people act in the meantime: someone may
+	// have switched firehose or its fixes off, or opened a thread.
+	if it.work.has(fileApprover) {
+		if _, _, e := it.refresh(); e != nil {
+			return e
+		}
 	}
-	// A rejection is in the work directory when this is the second time
-	// round: the steward reads it there.
-	rejected := it.work.has(fileApprover)
+	var mr mrRec
+	var pol policyRec
+	for name, v := range map[string]any{fileMR: &mr, filePolicy: &pol} {
+		if err := it.work.must(name, v); err != nil {
+			return it.fail(err)
+		}
+	}
+	if cannot := it.cannotPush(mr, pol.FixRoundsUsed); len(cannot) > 0 {
+		why, e := it.notReady()
+		if e != nil {
+			return e
+		}
+		ev.Infof("gate", "steward not asked: %s", strings.Join(cannot, "; "))
+		return it.needsPerson(why + "; no fix by the steward: " + strings.Join(cannot, "; "))
+	}
 
 	ev.Infof("steward", "started (%d of %d fix rounds used)", pol.FixRoundsUsed, pol.FixRoundsMax)
 	it.status(forge.StatusPending, "steward is working")
 	var answer roles.StewardResult
 	if esc, err := it.agent(runner.RoleSteward, "steward", roles.Schema(runner.RoleSteward), &answer); err != nil {
-		return "", it.fail(err)
+		return it.fail(err)
 	} else if esc != "" {
-		return "", it.needsPerson(esc)
+		return it.needsPerson(esc)
+	}
+	// The steward had a shell next to the work directory, and no agent runs
+	// after it. What decides about its fix must still be what firehose wrote.
+	if err := it.work.verify(); err != nil {
+		return it.fail(err)
 	}
 	changed, err := it.run.Changed(ctx)
 	if err != nil {
-		return "", it.fail(err)
+		return it.fail(err)
 	}
 	rec := stewardRec{Move: answer.Move, Summary: answer.Summary, CommitMessage: answer.CommitMessage, Changed: orEmpty(changed)}
 	if err := it.work.put(fileSteward, rec); err != nil {
-		return "", it.fail(err)
+		return it.fail(err)
 	}
 	ev.Infof("steward", "move: %s%s", rec.Move, filesNote(changed))
 	if rec.Summary != "" {
@@ -57,32 +76,44 @@ func (it *iteration) steward() (move string, e *end) {
 
 	switch rec.Move {
 	case moveFix:
-		return moveFix, nil
-	case "escalate":
-		return "", it.needsPerson("steward: " + orDefault(strings.TrimSpace(rec.Summary), "no reason given"))
-	case movePropose:
+		return it.push()
+	case moveEscalate:
+		return it.needsPerson("steward: " + orDefault(strings.TrimSpace(rec.Summary), "no reason given"))
 	default:
-		return "", it.needsPerson(fmt.Sprintf("steward returned an unknown move %q", rec.Move))
+		return it.needsPerson(fmt.Sprintf("steward returned an unknown move %q", rec.Move))
 	}
-	if rejected {
-		return "", it.needsPerson("steward proposed approval again after a rejection without changing anything")
-	}
-	// The approver must judge the commit, not whatever the steward left in
-	// the checkout (edits, build output).
-	if len(changed) > 0 {
-		ev.Infof("gate", "steward proposed approval but left %d changed files; they are discarded", len(changed))
-	}
-	if err := it.run.Reset(ctx); err != nil {
+}
+
+// notReady says in one line why the commit is not ready to merge: the
+// approver's rejection, or what the gate found.
+func (it *iteration) notReady() (string, *end) {
+	var apr approverRec
+	if ok, err := it.work.get(fileApprover, &apr); err != nil {
 		return "", it.fail(err)
+	} else if ok {
+		return "approver rejected: " + strings.Join(apr.Reasons, "; "), nil
 	}
-	// The record must not list edits that were just discarded.
-	if len(changed) > 0 {
-		rec.Changed = []string{}
-		if err := it.work.put(fileSteward, rec); err != nil {
-			return "", it.fail(err)
-		}
+	g, e := it.gate()
+	if e != nil {
+		return "", e
 	}
-	return movePropose, nil
+	return "not ready to merge: " + strings.Join(g.work, "; "), nil
+}
+
+// cannotPush lists what forbids any steward fix on this merge request,
+// whatever the fix would be.
+func (it *iteration) cannotPush(mr mrRec, used int) []string {
+	var out []string
+	if mr.SwitchedOff.NoSteward {
+		out = append(out, "steward fixes are switched off for this merge request")
+	}
+	if max := it.policy.MaxEditRounds(); used >= max {
+		out = append(out, fmt.Sprintf("fix rounds exhausted (%d of %d used)", used, max))
+	}
+	if mr.HasConflicts {
+		out = append(out, "merge request has conflicts")
+	}
+	return out
 }
 
 // push validates the steward's fix and, outside observe mode, commits and
@@ -102,19 +133,10 @@ func (it *iteration) push() *end {
 	if len(changed) == 0 {
 		return it.needsPerson("steward chose to fix but changed no files")
 	}
-	var blocked []string
-	if mr.SwitchedOff.NoSteward {
-		blocked = append(blocked, "steward fixes are switched off for this merge request")
-	}
-	if max := it.policy.MaxEditRounds(); used >= max {
-		blocked = append(blocked, fmt.Sprintf("fix rounds exhausted (%d of %d used)", used, max))
-	}
+	blocked := it.cannotPush(mr, used)
 	deny := append(append([]string{}, it.policy.Agents.Steward.Paths.Deny...), it.policy.ProtectedGlobs()...)
 	if bad := workspace.CheckPaths(changed, it.policy.Agents.Steward.Paths.Allow, deny); len(bad) > 0 {
 		blocked = append(blocked, "edits outside the allowed paths: "+strings.Join(bad, ", "))
-	}
-	if mr.HasConflicts {
-		blocked = append(blocked, "merge request has conflicts")
 	}
 	if err := it.Scrubber.CheckFiles(it.run.Worktree, changed); err != nil {
 		blocked = append(blocked, err.Error())

@@ -45,34 +45,25 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (Outcome, error) {
 
 // pipeline is one iteration:
 //
-//	open -> classify -> review -> wait for CI -> steward -> approver
+//	open -> classify -> review -> wait for CI -> approver -> merge
+//	                                                      -> steward -> push
 //
 // A stage returns nil to let the next one run, or the end of the iteration.
-// The steward ends it by pushing a fix or by asking for a person; only its
-// proposal goes on to the approver. The approver ends it too, unless it
-// rejects the proposal for something the steward can fix: then the steward
-// runs once more, and may fix or ask for a person, but not propose again.
+// The approver answers one question: is this commit ready to merge? If it
+// is, firehose approves and merges. If it is not, the steward answers the
+// other one: can I make it ready? It pushes a fix, and the next iteration
+// starts over on the new commit, or it hands the merge request to a person.
 func (it *iteration) pipeline() *end {
 	if e := inOrder(it.open, it.classify, it.review, it.awaitCI); e != nil {
 		return e
 	}
-	for {
-		move, e := it.steward()
-		switch {
-		case e != nil:
-			return e
-		case move == moveFix:
-			return it.push()
-		}
-
-		verdict, e := it.approver()
-		switch {
-		case e != nil:
-			return e
-		case verdict == verdictApprove:
-			return it.approveAndMerge()
-		}
+	switch ready, e := it.approver(); {
+	case e != nil:
+		return e
+	case ready:
+		return it.approveAndMerge()
 	}
+	return it.steward()
 }
 
 // inOrder runs stages one after the other and returns the first end.
