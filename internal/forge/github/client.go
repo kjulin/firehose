@@ -72,6 +72,9 @@ type APIError struct {
 	Method  string
 	Path    string // API path without the query
 	Message string
+	// Throttled is set when a 403 or 429 is a primary or secondary rate
+	// limit: the same request can succeed later.
+	Throttled bool
 }
 
 func (e *APIError) Error() string {
@@ -138,8 +141,25 @@ func (c *Client) do(ctx context.Context, method, target string, q url.Values, in
 			}
 			continue
 		}
-		return nil, &APIError{Status: resp.StatusCode, Method: method, Path: path, Message: c.errMessage(resp.StatusCode, body)}
+		ae := &APIError{Status: resp.StatusCode, Method: method, Path: path, Message: c.errMessage(resp.StatusCode, body)}
+		ae.Throttled = throttled(resp, ae.Message)
+		return nil, ae
 	}
+}
+
+// throttled reports whether a response is one of GitHub's rate limits. Both
+// kinds are answered with 403 or 429. A primary limit comes with
+// X-RateLimit-Remaining: 0; a secondary limit has Retry-After when GitHub
+// knows the wait, and otherwise only says so in its message.
+func throttled(resp *http.Response, message string) bool {
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return true
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+		strings.Contains(strings.ToLower(message), "rate limit")
 }
 
 func retryable(status int) bool {

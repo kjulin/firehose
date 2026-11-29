@@ -419,6 +419,11 @@ func TestApproveMerge(t *testing.T) {
 			if err != nil && !strings.Contains(err.Error(), tt.contains) {
 				t.Errorf("err = %q, want it to contain %q", err, tt.contains)
 			}
+			// A refusal the platform decided on is marked as such; a moved
+			// head and a server failure are not.
+			if refused := tt.status >= 400 && tt.status < 500 && !tt.mismatch; errors.Is(err, forge.ErrRefused) != refused {
+				t.Errorf("errors.Is(err, ErrRefused) = %v for status %d", !refused, tt.status)
+			}
 			var ae *APIError
 			if err != nil && !tt.mismatch && (!errors.As(err, &ae) || ae.Status != tt.status) {
 				t.Errorf("err = %v, want *APIError with status %d", err, tt.status)

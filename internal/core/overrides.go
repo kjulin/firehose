@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -47,14 +48,21 @@ func (o Overrides) list() []string {
 	return out
 }
 
-func parseOverrides(ctx context.Context, f forge.Forge, cr forge.ChangeRequest, comments []forge.Comment, self string) Overrides {
+// parseOverrides fails when the permission of a user who wrote a command
+// cannot be read: ignoring the command then could drop an "off" from someone
+// who may set it, so the caller has to stop instead of going on without it.
+func parseOverrides(ctx context.Context, f forge.Forge, cr forge.ChangeRequest, comments []forge.Comment, self string) (Overrides, error) {
 	var o Overrides
+	var lookupErr error
 	perms := map[string]bool{}
 	allowed := func(user string) bool {
 		if v, ok := perms[user]; ok {
 			return v
 		}
 		p, err := f.PermissionOf(ctx, cr.Ref.Project, user)
+		if err != nil && lookupErr == nil {
+			lookupErr = fmt.Errorf("could not verify whether %s may set /firehose commands: %w", user, err)
+		}
 		ok := err == nil && p >= forge.PermWrite
 		perms[user] = ok
 		return ok
@@ -92,5 +100,5 @@ func parseOverrides(ctx context.Context, f forge.Forge, cr forge.ChangeRequest, 
 	o.NoSteward = o.NoSteward || slices.Contains(cr.Labels, "firehose:no-steward")
 	o.NoApprove = o.NoApprove || slices.Contains(cr.Labels, "firehose:no-approve")
 	o.NoMerge = o.NoMerge || slices.Contains(cr.Labels, "firehose:no-merge")
-	return o
+	return o, lookupErr
 }

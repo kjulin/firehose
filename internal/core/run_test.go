@@ -561,6 +561,183 @@ func TestSupersededWhenTheForgeLagsBehindAForcePush(t *testing.T) {
 	}
 }
 
+// approverThen makes the approver approve and run do while it "works", which
+// stands for a person acting on the merge request during the agent's run.
+func (e *env) approverThen(do func()) {
+	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
+		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false},
+		Do:     func(runner.Task) error { do(); return nil },
+	}}
+}
+
+// Every documented brake still works when it is set while the agents run.
+func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
+	tests := []struct {
+		name     string
+		do       func(e *env)
+		want     Result
+		approved int
+		reason   string
+	}{
+		{"off label", func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped, 0, "switched off"},
+		{"off comment", func(e *env) { e.forge.AddComment("alice", "/firehose off") }, Skipped, 0, "switched off"},
+		{"no-approve label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-approve"} }, Escalated, 0, "approval was switched off"},
+		{"approve off comment", func(e *env) { e.forge.AddComment("alice", "/firehose approve off") }, Escalated, 0, "approval was switched off"},
+		{"review thread", func(e *env) { e.forge.AddThread("alice", "Please wait.", false) }, Escalated, 0, "1 unresolved review thread(s) from people"},
+		{"draft", func(e *env) { e.forge.Change.Draft = true }, Escalated, 0, "merge request is a draft"},
+		{"conflict", func(e *env) { e.forge.Change.HasConflicts = true }, Escalated, 0, "merge request has conflicts"},
+		{"closed", func(e *env) { e.forge.Change.State = forge.StateClosed }, Skipped, 0, "merge request is closed"},
+		{"merged", func(e *env) { e.forge.Change.State = forge.StateMerged }, Skipped, 0, "merge request is merged"},
+		{"no-merge label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-merge"} }, Approved, 1, ""},
+		{"merge off comment", func(e *env) { e.forge.AddComment("alice", "/firehose merge off") }, Approved, 1, ""},
+		// Someone without write access cannot stop it.
+		{"comment without permission", func(e *env) { e.forge.AddComment("mallory", "/firehose off") }, Merged, 1, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.approverThen(func() { tt.do(e) })
+			out := e.mustRun(tt.want)
+			if len(e.forge.Approved) != tt.approved {
+				t.Errorf("approved %v, want %d", e.forge.Approved, tt.approved)
+			}
+			if wantMerged := tt.want == Merged; (len(e.forge.Merged) == 1) != wantMerged {
+				t.Errorf("merged %v", e.forge.Merged)
+			}
+			if !strings.Contains(out.Reason, tt.reason) {
+				t.Errorf("reason = %q, want it to contain %q", out.Reason, tt.reason)
+			}
+			// The agents ran, so every outcome is recorded: their cost counts
+			// towards the budget and the status comment is not left unfinished.
+			st := loadStates(e.forge.Comments, e.forge.SelfName)[e.head]
+			if st == nil || st.Result != tt.want || st.Approver == nil {
+				t.Errorf("state = %+v, want result %s with the approver recorded", st, tt.want)
+			}
+			for _, c := range e.forge.Comments {
+				if strings.Contains(c.Body, "In progress") {
+					t.Errorf("status comment still in progress:\n%s", c.Body)
+				}
+			}
+		})
+	}
+}
+
+// When the permission of the person who wrote a command cannot be read, the
+// command is not silently dropped: nothing is approved.
+func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheApproval(t *testing.T) {
+	e := newEnv(t, nil)
+	e.approverThen(func() {
+		e.forge.AddComment("alice", "/firehose off")
+		e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
+	})
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		t.Fatal("approved or merged")
+	}
+}
+
+// The same holds at the two earlier reads. The one after CI is the last check
+// before a steward fix is pushed, so a dropped "off" there would push it.
+func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheRunAtTheStart(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.AddComment("alice", "/firehose off")
+	e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(e.runner.Calls) != 0 {
+		t.Fatalf("agents ran: %+v", e.runner.Calls)
+	}
+}
+
+func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheStewardAfterCI(t *testing.T) {
+	e := newEnv(t, nil)
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}, {State: forge.CIGreen, PipelineID: "1"}}
+	e.forge.OnCIStatus = func(n int) {
+		if n == 2 {
+			e.forge.AddComment("alice", "/firehose steward off")
+			e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
+		}
+	}
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
+		t.Fatalf("err = %v", err)
+	}
+	if e.calls(runner.RoleReviewer) != 1 || e.calls(runner.RoleSteward) != 0 {
+		t.Fatalf("reviewer ran %d times, steward %d", e.calls(runner.RoleReviewer), e.calls(runner.RoleSteward))
+	}
+	if got := git(t, e.remote, "rev-parse", "refs/heads/feature"); got != e.head {
+		t.Fatal("a steward fix was pushed")
+	}
+}
+
+// A refusal that comes with a moved head is a superseded run, not an
+// escalation: nobody is asked to look at a commit that is no longer the head.
+func TestApprovalRefusedAfterTheHeadMovedIsSuperseded(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = fmt.Errorf("fake: approve rejected: %w", forge.ErrRefused)
+	e.forge.OnApprove = func() { e.forge.SetHead(movedHead) }
+	e.superseded(movedHead)
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		t.Fatal("approved or merged")
+	}
+	for _, c := range e.forge.Comments {
+		if strings.Contains(c.Body, "needs a human") {
+			t.Fatalf("escalated:\n%s", c.Body)
+		}
+	}
+}
+
+// A refusal by the forge is not an error of the run: it is recorded and a
+// person is asked, and nothing is retried.
+func TestApprovalRefusedByTheForgeEscalates(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = fmt.Errorf("fake: approve rejected (an author cannot approve their own pull request): %w", forge.ErrRefused)
+	out := e.mustRun(Escalated)
+	if out.ExitCode() != 20 || !strings.Contains(out.Reason, "the forge refused firehose's approval") || !strings.Contains(out.Reason, "own pull request") {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		t.Fatal("approved or merged")
+	}
+	var status, escalation bool
+	for _, c := range e.forge.Comments {
+		status = status || (strings.Contains(c.Body, "ESCALATED") && !strings.Contains(c.Body, "In progress"))
+		escalation = escalation || strings.Contains(c.Body, "needs a human")
+	}
+	if !status || !escalation {
+		t.Fatalf("status recorded %v, escalation posted %v:\n%+v", status, escalation, e.forge.Comments)
+	}
+}
+
+// The one-line reason, which is also what the escalation hook gets, is cut
+// short. What the forge said has to come before the cut, ahead of the
+// client's guess at a cause.
+func TestApprovalRefusedKeepsTheForgesReasonInTheResultLine(t *testing.T) {
+	e := newEnv(t, nil)
+	const said = "422 Unprocessable Entity: Review cannot be requested from pull request author."
+	e.forge.Err["Approve"] = forge.Refused("github: approve rejected: "+said+" (GitHub refuses, for example, an author's approval of their own pull request)",
+		errors.New("github: POST /repos/group/proj/pulls/7/reviews: "+said))
+	out := e.mustRun(Escalated)
+	if !strings.Contains(out.Reason, said) || strings.Contains(out.Reason, forge.ErrRefused.Error()) {
+		t.Fatalf("reason = %q", out.Reason)
+	}
+	if st := e.state(); st == nil || !strings.Contains(st.Reason, said) {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+// Any other failure of the approve call stays an error.
+func TestApprovalFailureThatIsNotARefusalIsAnError(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = errors.New("fake: connection reset")
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestNoPipelineBlocksApproval(t *testing.T) {
 	e := newEnv(t, nil)
 	delete(e.forge.CI, e.head)

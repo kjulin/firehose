@@ -105,10 +105,30 @@ type GitRemote struct {
 // ErrSHAMismatch is returned by Approve and Merge when the head moved.
 var ErrSHAMismatch = errors.New("forge: head SHA does not match expected SHA")
 
+// ErrRefused is wrapped by Approve and Merge when the platform understood the
+// request and refused it for a reason other than a moved head: the account
+// may not approve or merge this change request, or the change request is not
+// in a state that allows it. Trying again does not help; a person has to look.
+var ErrRefused = errors.New("forge: the platform refused the action")
+
+// Refused returns an error that reads as msg and wraps both ErrRefused and
+// cause. The text of ErrRefused is not added, so that msg can start with what
+// the platform said: callers show the first part of it to people.
+func Refused(msg string, cause error) error { return &refused{msg, cause} }
+
+type refused struct {
+	msg   string
+	cause error
+}
+
+func (e *refused) Error() string   { return e.msg }
+func (e *refused) Unwrap() []error { return []error{ErrRefused, e.cause} }
+
 // Forge is everything firehose needs from a platform.
 //
 // Approve and Merge must pass sha to the platform so that the platform itself
 // refuses the action if the head has moved; they return ErrSHAMismatch then.
+// Any other refusal by the platform wraps ErrRefused.
 type Forge interface {
 	// Self returns the username the credential acts as (the bot identity).
 	Self(ctx context.Context) (string, error)
