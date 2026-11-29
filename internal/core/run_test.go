@@ -327,6 +327,77 @@ func TestReviewRoundDiffStartsAtTheClosestReviewedCommit(t *testing.T) {
 	}
 }
 
+// After the target branch is merged into the source branch the base of the
+// merge request has moved: the diff since the last review would hold the
+// target branch's changes, so the file is left out and the round still counts.
+func TestReviewRoundAfterMergeOfTargetHasNoDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 2)
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}},
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.mustRun(Escalated)
+
+	git(t, e.seed, "checkout", "main")
+	write(t, filepath.Join(e.seed, "src/b.txt"), "from main\n")
+	git(t, e.seed, "add", "-A")
+	git(t, e.seed, "commit", "-m", "on main")
+	git(t, e.seed, "checkout", "feature")
+	git(t, e.seed, "merge", "--no-ff", "-m", "merge main", "main")
+	merged := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", e.remote, "main", "feature")
+	e.forge.SetHead(merged)
+	e.forge.CI[merged] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
+	}
+}
+
+// The approver gets the steward's proposal for the commit it judges; the
+// steward of a rejection round does not.
+func TestApproverGetsTheStewardsProposal(t *testing.T) {
+	e := newEnv(t, nil)
+	var proposal string
+	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
+		Output: map[string]any{"verdict": "reject", "reasons": []string{"no"}, "fixable": true},
+		Do: func(task runner.Task) error {
+			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "proposal.md"))
+			proposal = string(b)
+			if err == nil && !strings.Contains(task.Prompt, "context/proposal.md") {
+				err = errors.New("proposal.md is not in the run context")
+			}
+			return err
+		},
+	}}
+	e.steward(
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "open: minor X, effect Y", "commit_message": ""}},
+		fakerunner.Response{
+			Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
+			Do: func(task runner.Task) error {
+				if _, err := os.Stat(filepath.Join(task.Dir, "context", "proposal.md")); !errors.Is(err, fs.ErrNotExist) {
+					return fmt.Errorf("proposal.md in the steward's context: %v", err)
+				}
+				return nil
+			},
+		},
+	)
+	e.mustRun(Escalated)
+	if proposal != "open: minor X, effect Y" {
+		t.Errorf("proposal.md = %q", proposal)
+	}
+	if e.calls(runner.RoleSteward) != 2 {
+		t.Fatalf("steward calls %d", e.calls(runner.RoleSteward))
+	}
+}
+
 func TestObserveModeDoesNothing(t *testing.T) {
 	e := newEnv(t, nil)
 	e.deps.Operator.Observe = nil // default is observe

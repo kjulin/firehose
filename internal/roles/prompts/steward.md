@@ -56,9 +56,10 @@ Then choose, in this order of preference:
 
 1. **fix** — when CI failed, or an unresolved human thread is valid, or a
    valid finding is `critical` or `major`; and you can resolve it by changing
-   only allowed paths, and fix rounds remain. In the same fix, also resolve the
-   valid `minor` findings that meet the rule under propose (in what the change
-   set out to do, small and safe) and any `nit` that is a one-line change.
+   only allowed paths, and fix rounds remain. In the same fix, and only while
+   `context/policy.md` shows no steward fix round used, also resolve the valid
+   `minor` findings that meet the rule under propose (in what the change set
+   out to do, small and safe) and any `nit` that is a one-line change.
 2. **propose** — when CI is green, and every human thread and every `critical`
    or `major` finding is resolved in the current code or is wrong, and you say
    why with evidence. What may stay open:

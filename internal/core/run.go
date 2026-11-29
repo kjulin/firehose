@@ -403,6 +403,7 @@ func (it *iteration) iterate() (Outcome, error) {
 			rres.Findings = []forge.Finding{}
 		}
 		it.st.Review = &Review{Summary: rres.Summary, Findings: rres.Findings}
+		it.st.Base = it.base
 		if err = it.postFindings(comments); err != nil {
 			it.st.Review = nil // threads are incomplete: a rerun on this commit must review and post again
 			return out, err
@@ -501,6 +502,11 @@ func (it *iteration) iterate() (Outcome, error) {
 		if err = it.run.Reset(ctx); err != nil {
 			return out, err
 		}
+		// The approver judges what the steward left open against the steward's
+		// own account of it; comments.md was rendered before the steward ran.
+		if err = it.writeContext(map[string]string{"proposal.md": sres.Summary}); err != nil {
+			return out, err
+		}
 
 		// Deterministic eligibility. No agent call if a hard condition fails.
 		hard, aboveCeiling := it.eligibility(ci, comments, tier)
@@ -537,6 +543,7 @@ func (it *iteration) iterate() (Outcome, error) {
 			if err = it.save(); err != nil {
 				return out, err
 			}
+			delete(it.files, "proposal.md") // for the approver only
 			rej := "# The approver rejected your approval proposal\n\nFix these or escalate. You cannot propose again for this commit.\n\n- " + strings.Join(ares.Reasons, "\n- ") + "\n"
 			if err = it.writeContext(map[string]string{"rejection.md": rej}); err != nil {
 				return out, err
@@ -551,7 +558,10 @@ func (it *iteration) iterate() (Outcome, error) {
 // reviewRound sets it.round from the reviews recorded for earlier commits of
 // this merge request, and writes the diff since the closest reviewed ancestor
 // of head as a context file. After a force-push no reviewed commit may be an
-// ancestor; the round still counts, and the file is left out.
+// ancestor; the round still counts, and the file is left out. A commit that
+// was reviewed against another base (the target branch was merged in, or the
+// merge request was retargeted) is no starting point either: the diff from it
+// to head is not the unreviewed part of the merge request.
 func (it *iteration) reviewRound(states map[string]*State, head string) error {
 	it.round = 1
 	last, dist := "", 0
@@ -560,6 +570,9 @@ func (it *iteration) reviewRound(states map[string]*State, head string) error {
 			continue
 		}
 		it.round++
+		if s.Base != it.base {
+			continue
+		}
 		if n, ok := it.repo.CommitsSince(it.ctx, sha, head); ok && (last == "" || n < dist) {
 			last, dist = sha, n
 		}

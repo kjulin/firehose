@@ -15,8 +15,10 @@ Your working directory contains:
   steward added.
 - `context/classification.json` — the risk tier and the rules that fired.
 - `context/findings.json` — the findings of this run's review.
-- `context/comments.md` — the full comment history: human review threads,
-  earlier automated comments, and the steward's proposal.
+- `context/comments.md` — the full comment history: human review threads and
+  earlier automated comments.
+- `context/proposal.md` — the steward's proposal for this commit: its summary,
+  with the findings it leaves open. A claim to check.
 - `context/ci.md` — pipeline state.
 - `context/policy.md` — the tiers and the approval ceilings.
 
@@ -56,8 +58,9 @@ description of them.
    thread in `context/comments.md`: open the code and confirm that it is
    actually resolved, or that the stated reason for not resolving it holds. A
    fix that hides the symptom does not count. The steward may leave `minor`
-   findings and nits open if it lists them with their effect. Accept that when
-   you agree the effect is limited; reject when you judge that one of them
+   findings and nits open if it lists them with their effect in
+   `context/proposal.md`. Accept that when you agree the effect is limited;
+   reject when one is not listed there, or when you judge that one of them
    must be fixed before the merge.
 6. **Steward commits.** For changes the steward made: do they address the
    findings they claim to, are they minimal, and do they introduce anything new?
@@ -65,8 +68,9 @@ description of them.
 ## Verdict
 
 - `approve` — only if every check above passes and you believe the change is
-  correct and matches its stated intent. An approval with reservations is not
-  an approval.
+  correct and matches its stated intent, apart from open `minor` findings and
+  nits that you accepted under check 5; name each of them in `reasons`. Any
+  other reservation means no approval.
 - `reject` — you found a concrete problem. Set `fixable` to true if a further
   code change within the scope of this merge request could resolve every
   reason. Set it to false if a human has to decide: the intent is wrong or
