@@ -77,9 +77,11 @@ agents:
         - 'internal/runner/claudecode/**'
         - 'install.sh'
         - '.goreleaser.yaml'
+  # Early days: firehose approves and merges everything up to high. Only the
+  # top tier (this file, its fixtures, CI workflows) waits for a person.
   approver:
-    max_approve_tier: low
-    max_merge_tier: ""
+    max_approve_tier: high
+    max_merge_tier: high
     require: { ci_green: true }
 
 budget: { per_call_usd: 5, per_mr_usd: 25 }
