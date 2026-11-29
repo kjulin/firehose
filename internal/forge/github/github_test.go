@@ -384,6 +384,16 @@ func TestApprove(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+	// Which answers to the review POST count as a refusal by GitHub.
+	for status, refused := range map[int]bool{401: true, 403: true, 404: true, 500: false} {
+		g := newGH(t)
+		g.on("GET "+prAPI, reply(200, pr(sha)))
+		g.on("POST "+prAPI+"/reviews", reply(status, `{"message":"no"}`))
+		err := g.Approve(ctx, ref, sha)
+		if err == nil || errors.Is(err, forge.ErrRefused) != refused || errors.Is(err, forge.ErrSHAMismatch) {
+			t.Errorf("%d: err = %v, want refused %v", status, err, refused)
+		}
+	}
 	if err := g.Approve(ctx, ref, ""); err == nil {
 		t.Error("empty SHA: expected an error")
 	}
@@ -399,12 +409,20 @@ func TestMerge(t *testing.T) {
 		t.Errorf("merge body: %v", b)
 	}
 	g.on("PUT "+prAPI+"/merge", reply(409, `{"message":"Head branch was modified. Review and try the merge again."}`))
-	if err := g.Merge(ctx, ref, sha); !errors.Is(err, forge.ErrSHAMismatch) {
+	if err := g.Merge(ctx, ref, sha); !errors.Is(err, forge.ErrSHAMismatch) || errors.Is(err, forge.ErrRefused) {
 		t.Errorf("409: err = %v", err)
 	}
 	g.on("PUT "+prAPI+"/merge", reply(405, `{"message":"Pull Request is not mergeable"}`))
-	if err := g.Merge(ctx, ref, sha); err == nil || errors.Is(err, forge.ErrSHAMismatch) || !strings.Contains(err.Error(), "not mergeable") {
+	if err := g.Merge(ctx, ref, sha); !errors.Is(err, forge.ErrRefused) || errors.Is(err, forge.ErrSHAMismatch) || !strings.Contains(err.Error(), "not mergeable") {
 		t.Errorf("405: err = %v", err)
+	}
+	// Which other answers count as a refusal by GitHub.
+	for status, refused := range map[int]bool{401: true, 403: true, 404: true, 422: true, 500: false} {
+		g.on("PUT "+prAPI+"/merge", reply(status, `{"message":"no"}`))
+		err := g.Merge(ctx, ref, sha)
+		if err == nil || errors.Is(err, forge.ErrRefused) != refused || errors.Is(err, forge.ErrSHAMismatch) {
+			t.Errorf("%d: err = %v, want refused %v", status, err, refused)
+		}
 	}
 	if err := g.Merge(ctx, ref, ""); err == nil {
 		t.Error("empty SHA: expected an error")

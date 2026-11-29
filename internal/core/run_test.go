@@ -585,7 +585,9 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 		{"approve off comment", func(e *env) { e.forge.AddComment("alice", "/firehose approve off") }, Escalated, 0, "approval was switched off"},
 		{"review thread", func(e *env) { e.forge.AddThread("alice", "Please wait.", false) }, Escalated, 0, "1 unresolved review thread(s) from people"},
 		{"draft", func(e *env) { e.forge.Change.Draft = true }, Escalated, 0, "merge request is a draft"},
+		{"conflict", func(e *env) { e.forge.Change.HasConflicts = true }, Escalated, 0, "merge request has conflicts"},
 		{"closed", func(e *env) { e.forge.Change.State = forge.StateClosed }, Skipped, 0, "merge request is closed"},
+		{"merged", func(e *env) { e.forge.Change.State = forge.StateMerged }, Skipped, 0, "merge request is merged"},
 		{"no-merge label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-merge"} }, Approved, 1, ""},
 		{"merge off comment", func(e *env) { e.forge.AddComment("alice", "/firehose merge off") }, Approved, 1, ""},
 		// Someone without write access cannot stop it.
@@ -605,7 +607,51 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 			if !strings.Contains(out.Reason, tt.reason) {
 				t.Errorf("reason = %q, want it to contain %q", out.Reason, tt.reason)
 			}
+			// The agents ran, so every outcome is recorded: their cost counts
+			// towards the budget and the status comment is not left unfinished.
+			st := loadStates(e.forge.Comments, e.forge.SelfName)[e.head]
+			if st == nil || st.Result != tt.want || st.Approver == nil {
+				t.Errorf("state = %+v, want result %s with the approver recorded", st, tt.want)
+			}
+			for _, c := range e.forge.Comments {
+				if strings.Contains(c.Body, "In progress") {
+					t.Errorf("status comment still in progress:\n%s", c.Body)
+				}
+			}
 		})
+	}
+}
+
+// When the permission of the person who wrote a command cannot be read, the
+// command is not silently dropped: nothing is approved.
+func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheApproval(t *testing.T) {
+	e := newEnv(t, nil)
+	e.approverThen(func() {
+		e.forge.AddComment("alice", "/firehose off")
+		e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
+	})
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		t.Fatal("approved or merged")
+	}
+}
+
+// A refusal that comes with a moved head is a superseded run, not an
+// escalation: nobody is asked to look at a commit that is no longer the head.
+func TestApprovalRefusedAfterTheHeadMovedIsSuperseded(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = fmt.Errorf("fake: approve rejected: %w", forge.ErrRefused)
+	e.forge.OnApprove = func() { e.forge.SetHead(movedHead) }
+	e.superseded(movedHead)
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		t.Fatal("approved or merged")
+	}
+	for _, c := range e.forge.Comments {
+		if strings.Contains(c.Body, "needs a human") {
+			t.Fatalf("escalated:\n%s", c.Body)
+		}
 	}
 }
 

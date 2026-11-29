@@ -205,7 +205,7 @@ People can switch parts of firehose off for a single merge request. These can on
 
 An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
 
-Firehose reads all of these again immediately before it approves, so they also work while an iteration is running.
+Immediately before it approves, firehose reads the labels, the `/firehose` comments, the review threads, draft status and conflicts again, so these also stop an approval while an iteration is running. CI is not read again, and a steward fix that is already running is still pushed.
 
 If the forge itself refuses the approval, for example because firehose runs under the author's own account, the iteration ends as `ESCALATED` with the forge's reason.
 

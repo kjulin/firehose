@@ -288,7 +288,9 @@ func (it *iteration) iterate() (Outcome, error) {
 	if err != nil {
 		return out, err
 	}
-	it.over = parseOverrides(ctx, it.Forge, cr, comments, it.self)
+	if it.over, err = parseOverrides(ctx, it.Forge, cr, comments, it.self); err != nil {
+		return out, err
+	}
 	if it.over.Off {
 		return it.skip(out, "switched off for this merge request")
 	}
@@ -438,7 +440,9 @@ func (it *iteration) iterate() (Outcome, error) {
 		it.newHead = it.cr.HeadSHA
 		return out, errSuperseded
 	}
-	it.over = parseOverrides(ctx, it.Forge, it.cr, comments, it.self)
+	if it.over, err = parseOverrides(ctx, it.Forge, it.cr, comments, it.self); err != nil {
+		return out, err
+	}
 	if it.over.Off {
 		return it.skip(out, "switched off for this merge request")
 	}
@@ -659,12 +663,20 @@ func (it *iteration) approve(out Outcome, ci forge.CIStatus, tier, mergeCeil str
 		return out, err
 	}
 	it.cr = live
-	it.over = parseOverrides(ctx, it.Forge, live, comments, it.self)
+	// A command whose author cannot be verified stops the approval: it may be
+	// an "off" from someone who is allowed to set it.
+	if it.over, err = parseOverrides(ctx, it.Forge, live, comments, it.self); err != nil {
+		return out, err
+	}
+	// Unlike the earlier skips, these two come after the agents ran: their
+	// cost is recorded and the status comment does not stay "In progress".
 	if it.over.Off {
-		return it.skip(out, "switched off for this merge request")
+		out.Result, out.Reason = Skipped, "switched off for this merge request"
+		return out, it.finish(out)
 	}
 	if live.State != forge.StateOpen {
-		return it.skip(out, "merge request is "+string(live.State))
+		out.Result, out.Reason = Skipped, "merge request is "+string(live.State)
+		return out, it.finish(out)
 	}
 	hard, above := it.eligibility(ci, comments, tier)
 	if above {
@@ -680,6 +692,12 @@ func (it *iteration) approve(out Outcome, ci forge.CIStatus, tier, mergeCeil str
 		case errors.Is(err, forge.ErrSHAMismatch):
 			return out, fmt.Errorf("%w: %v", errSuperseded, err)
 		case errors.Is(err, forge.ErrRefused):
+			// A forge may also refuse because the head moved after the check
+			// above; that is a superseded run, not something for a person.
+			if now, gerr := it.Forge.GetChange(ctx, it.ref); gerr == nil && now.HeadSHA != head {
+				it.newHead = now.HeadSHA
+				return out, fmt.Errorf("%w: %v", errSuperseded, err)
+			}
 			// Running again would pay for the agents and fail the same way.
 			ev.Infof("approve", "refused: %v", err)
 			return it.escalate(out, "the forge refused firehose's approval: "+oneLine(err.Error()))

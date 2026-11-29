@@ -325,7 +325,7 @@ func (c *Client) Approve(ctx context.Context, ref forge.ChangeRef, sha string) e
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 			return fmt.Errorf("github: approve refused: the token needs write access to pull requests: %w: %w", forge.ErrRefused, ae)
 		case http.StatusUnprocessableEntity:
-			return fmt.Errorf("github: approve rejected by GitHub (an author cannot approve their own pull request): %w: %w", forge.ErrRefused, ae)
+			return fmt.Errorf("github: approve rejected by GitHub (for example, an author cannot approve their own pull request): %w: %w", forge.ErrRefused, ae)
 		}
 	}
 	if err != nil {
