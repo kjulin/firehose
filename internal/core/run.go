@@ -23,6 +23,7 @@ import (
 	"github.com/kjulin/firehose/internal/diff"
 	"github.com/kjulin/firehose/internal/events"
 	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/render"
 	"github.com/kjulin/firehose/internal/roles"
 	"github.com/kjulin/firehose/internal/runner"
 	"github.com/kjulin/firehose/internal/secrets"
@@ -805,17 +806,11 @@ func (it *iteration) escalate(out Outcome, reason string) (Outcome, error) {
 	}
 	slices.Sort(who)
 	who = slices.DeleteFunc(slices.Compact(who), func(u string) bool { return u == "" || u == it.self })
-	var b strings.Builder
-	fmt.Fprintf(&b, "**Firehose needs a human on `%s`**\n\n%s\n\n", short(out.SHA), strings.TrimSpace(reason))
-	for _, u := range who {
-		if it.observe {
-			fmt.Fprintf(&b, "`%s` ", u) // observe mode never pings anyone
-		} else {
-			fmt.Fprintf(&b, "@%s ", u)
-		}
-	}
-	fmt.Fprintf(&b, "\n\n<!-- %s -->", escalationKey(out.SHA))
-	if err := it.Forge.UpsertComment(it.ctx, it.ref, escalationKey(out.SHA), b.String()); err != nil {
+	// Observe mode never pings anyone.
+	body := render.EscalationComment(render.Escalation{SHA: short(out.SHA), Headline: out.Reason, Detail: reason, Mention: who, Quiet: it.observe})
+	// Agent-written text must not be able to open an HTML comment.
+	body = strings.ReplaceAll(body, "<!--", "&lt;!--") + fmt.Sprintf("\n<!-- %s -->", escalationKey(out.SHA))
+	if err := it.Forge.UpsertComment(it.ctx, it.ref, escalationKey(out.SHA), body); err != nil {
 		return out, err
 	}
 	if hook := it.Operator.EscalationHook; hook != "" && !it.observe {

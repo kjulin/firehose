@@ -252,7 +252,7 @@ The classifier, reviewer and approver are not affected.
 ## Known limits
 
 - Claude Code is the only agent runner. It sits behind an interface, with Codex planned.
-- GitHub: reading a pull request, posting the status comment and findings, and pushing steward fixes have been tried against github.com, with a separate bot account. Approving and merging are only tested against a scripted server so far. Merges use a merge commit.
+- GitHub: the whole path from reading a pull request to approving and merging it has been tried against github.com, with a separate bot account. Merges use a merge commit.
 - GitHub: an installation token of a GitHub App cannot be used yet, because firehose asks the API who it is.
 - Merge requests from forks are skipped.
 - Merge conflicts are escalated; the steward does not rebase.

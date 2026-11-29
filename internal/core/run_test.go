@@ -990,6 +990,36 @@ func TestApprovalFailureThatIsNotARefusalIsAnError(t *testing.T) {
 	}
 }
 
+// The comments stay short however much the steward writes: the first line of
+// its text is the reason, the rest is folded.
+func TestEscalationCommentsAreShort(t *testing.T) {
+	e := newEnv(t, nil)
+	essay := "A person must decide whether the cache may be shared.\n\n" + strings.Repeat("- A long point about the cache.\n", 40)
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": essay, "commit_message": ""}})
+	out := e.mustRun(Escalated)
+	if out.Reason != "steward: A person must decide whether the cache may be shared." {
+		t.Fatalf("reason = %q", out.Reason)
+	}
+	var seen int
+	for _, c := range e.forge.Comments {
+		if !strings.Contains(c.Body, "A long point about the cache.") {
+			continue
+		}
+		seen++
+		// Everything before the first folded section is what people see.
+		vis, _, folded := strings.Cut(c.Body, "<details>")
+		if !folded || strings.Contains(vis, "A long point") || strings.Count(vis, "\n") > 8 {
+			t.Errorf("visible part is not short:\n%s", vis)
+		}
+		if !strings.Contains(vis, "A person must decide whether the cache may be shared.") {
+			t.Errorf("visible part lacks the reason:\n%s", vis)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("the full text is in %d comments, want the status and the escalation comment", seen)
+	}
+}
+
 func TestNoPipelineBlocksApproval(t *testing.T) {
 	e := newEnv(t, nil)
 	delete(e.forge.CI, e.head)
