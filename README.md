@@ -323,6 +323,10 @@ The classifier, reviewer and approver are not affected.
 - On projects using merged-results pipelines or merge trains, the pipeline may not be found for the head commit. Untested.
 - The watcher polls; it does not receive events from the forge. It handles the repositories it is given, not everything a token can see.
 
+## What is planned
+
+The backlog is the [issue tracker](https://github.com/kjulin/firehose/issues). Changes to firehose go through pull requests that firehose itself handles, under the policy in [`.firehose.yml`](.firehose.yml).
+
 ## Development
 
 ```
