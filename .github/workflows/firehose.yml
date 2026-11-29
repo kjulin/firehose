@@ -1,0 +1,73 @@
+name: firehose
+
+# Runs one firehose iteration on a pull request when it is opened, when
+# commits are pushed to it, and when the "firehose" label is added.
+#
+# pull_request_target, not pull_request: the workflow file and the firehose
+# that is built are taken from the default branch, never from the pull
+# request. The job holds the bot's token and the model key, so the author of a
+# pull request must not be able to change what it does.
+on:
+  pull_request_target:
+    types: [opened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  firehose:
+    # Not for forks, which firehose skips anyway. A label event only counts
+    # when the label is the one that opts a pull request in.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'labeled' || github.event.label.name == 'firehose')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # One run per pull request. A newer event replaces a run in progress:
+    # after a push the old commit is no longer worth finishing.
+    concurrency:
+      group: firehose-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      # The default branch: this is the code that is built and run.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build firehose
+        run: go build -o "$RUNNER_TEMP/firehose" ./cmd/firehose
+      - name: Install Claude Code and the sandbox tools
+        run: |
+          npm install --global @anthropic-ai/claude-code
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet bubblewrap socat
+          # Ubuntu 24.04 does not let unprivileged programs create user
+          # namespaces, which the steward's sandbox needs.
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+      # Shows what firehose finds on the runner. It does not stop the job:
+      # the run itself fails clearly if something it needs is missing.
+      - name: Check the machine
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          printf 'observe: false\n' > "$RUNNER_TEMP/firehose.yml"
+          "$RUNNER_TEMP/firehose" --config "$RUNNER_TEMP/firehose.yml" doctor
+      - name: Run firehose
+        env:
+          FIREHOSE_GITHUB_TOKEN: ${{ secrets.FIREHOSE_GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          code=0
+          "$RUNNER_TEMP/firehose" --config "$RUNNER_TEMP/firehose.yml" run "$PR_URL" || code=$?
+          # 10 (a fix was pushed, the push starts the next run) and 20 (waiting
+          # for a person) are results, not failures of this job. The result is
+          # on the pull request, in firehose's comment and its status line.
+          case "$code" in
+            0|10|20) exit 0 ;;
+            *) exit "$code" ;;
+          esac
