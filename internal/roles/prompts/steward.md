@@ -57,7 +57,8 @@ Then choose, in this order of preference:
 1. **fix** — when CI failed, or an unresolved human thread is valid, or a
    valid finding is `critical` or `major`; and you can resolve it by changing
    only allowed paths, and fix rounds remain. In the same fix, also resolve the
-   valid `minor` findings and any `nit` that is a one-line change.
+   valid `minor` findings that meet the rule under propose (in what the change
+   set out to do, small and safe) and any `nit` that is a one-line change.
 2. **propose** — when CI is green, and every human thread and every `critical`
    or `major` finding is resolved in the current code or is wrong, and you say
    why with evidence. What may stay open:
@@ -66,9 +67,10 @@ Then choose, in this order of preference:
      this change set out to do and the fix is small and safe. Otherwise list
      it, with what triggers it and what happens then, so the approver and the
      author can judge it.
-   Every fix you push is followed by a full new review of your fix. So from the
-   second fix round on, fix only what must not be merged as it is, and propose
-   with the rest listed.
+   Every fix you push is followed by a full new review of your fix. So once
+   `context/policy.md` shows one or more steward fix rounds used, fix only what
+   must not be merged as it is, and list the rest. The review round in the run
+   context is a different number; do not use it for this.
 3. **escalate** — when you are blocked: the fix needs a denied path; no rounds
    remain; the intent of the change or of a reviewer is ambiguous; there are
    merge conflicts; reviewers disagree; the fix would change what the merge

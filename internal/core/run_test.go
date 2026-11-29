@@ -247,6 +247,86 @@ func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
 	}
 }
 
+// lookingReviewer scripts n reviews without findings and records, for each,
+// the prompt and the content of since-last-review.patch ("" when absent).
+func lookingReviewer(e *env, n int) (prompts, since *[]string) {
+	prompts, since = new([]string), new([]string)
+	look := fakerunner.Response{
+		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Do: func(task runner.Task) error {
+			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "since-last-review.patch"))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			*prompts = append(*prompts, task.Prompt)
+			*since = append(*since, string(b))
+			return nil
+		},
+	}
+	var script []fakerunner.Response
+	for range n {
+		script = append(script, look)
+	}
+	e.runner.Script[runner.RoleReviewer] = script
+	return prompts, since
+}
+
+// After a force-push the reviewed commit is no ancestor of the head: the round
+// still counts, and there is no since-last-review.patch.
+func TestReviewRoundAfterForcePushHasNoDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 2)
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}},
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.mustRun(Escalated)
+
+	write(t, filepath.Join(e.seed, "src/a.txt"), "one\nrewritten\n")
+	git(t, e.seed, "add", "-A")
+	git(t, e.seed, "commit", "--amend", "-m", "rewritten")
+	forced := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", "--force", e.remote, "feature")
+	e.forge.SetHead(forced)
+	e.forge.CI[forced] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Merged)
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
+	}
+}
+
+// With several reviewed ancestors the diff starts at the closest one.
+func TestReviewRoundDiffStartsAtTheClosestReviewedCommit(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 3)
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"), fixResponse(t, "src/a.txt", "one\ntwo\nthree\nfour\n"),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	for i := range 2 {
+		out := e.mustRun(Pushed)
+		e.forge.SetHead(out.NewSHA)
+		e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: fmt.Sprint(i + 2)}}
+	}
+	e.mustRun(Merged)
+
+	if len(*prompts) != 3 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	if p := (*prompts)[2]; !strings.Contains(p, "- Review round: 3\n") {
+		t.Errorf("third review is not round 3; prompt tail:\n%s", p[len(p)-400:])
+	}
+	// Only the second fix, not everything since the first review.
+	if s := (*since)[2]; !strings.Contains(s, "+four") || strings.Contains(s, "+three") {
+		t.Errorf("since-last-review.patch = %q", s)
+	}
+}
+
 func TestObserveModeDoesNothing(t *testing.T) {
 	e := newEnv(t, nil)
 	e.deps.Operator.Observe = nil // default is observe
