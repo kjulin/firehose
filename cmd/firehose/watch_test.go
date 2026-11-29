@@ -37,3 +37,37 @@ func TestAnyMergeRequestURL(t *testing.T) {
 		}
 	}
 }
+
+func TestActionsRun(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	const base = "https://github.com"
+	job := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "9001", "GITHUB_REPOSITORY": "o/r", "GITHUB_SERVER_URL": base,
+		"GITHUB_WORKFLOW_REF": "o/r/.github/workflows/firehose.yml@refs/heads/main",
+	}
+	if id, wf := actionsRun(env(job), base, "o/r"); id != 9001 || wf != ".github/workflows/firehose.yml" {
+		t.Errorf("in a job: %d %q", id, wf)
+	}
+	// A pull request in another repository, or on another server, has no
+	// checks of this job's run: nothing is taken from the environment.
+	if id, wf := actionsRun(env(job), base, "o/app"); id != 0 || wf != "" {
+		t.Errorf("foreign repository: %d %q", id, wf)
+	}
+	if id, wf := actionsRun(env(job), "https://ghe.example.com", "o/r"); id != 0 || wf != "" {
+		t.Errorf("foreign server: %d %q", id, wf)
+	}
+	// Outside Actions nothing is taken from the environment, whatever is set.
+	job["GITHUB_ACTIONS"] = ""
+	if id, wf := actionsRun(env(job), base, "o/r"); id != 0 || wf != "" {
+		t.Errorf("outside Actions: %d %q", id, wf)
+	}
+	// A workflow reference from another repository (a reusable workflow) is
+	// not taken for a path in this one.
+	other := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "7", "GITHUB_REPOSITORY": "o/r", "GITHUB_SERVER_URL": base, "GITHUB_WORKFLOW_REF": "org/shared/.github/workflows/x.yml@v1"}
+	if id, wf := actionsRun(env(other), base, "o/r"); id != 7 || wf != "" {
+		t.Errorf("foreign workflow: %d %q", id, wf)
+	}
+	if id, wf := actionsRun(env(map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "x", "GITHUB_REPOSITORY": "o/r", "GITHUB_SERVER_URL": base}), base, "o/r"); id != 0 || wf != "" {
+		t.Errorf("bad run ID: %d %q", id, wf)
+	}
+}

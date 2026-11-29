@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -153,6 +154,7 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 			gh.StatusContext = op.Forge.StatusContext
 		}
 		gh.StatusAccounts = op.Forge.StatusAccounts
+		gh.OwnRunID, gh.OwnWorkflow = actionsRun(os.Getenv, base, ref.Project)
 		s.forge = gh
 	} else {
 		s.forge = gitlab.New(base, token, nil)
@@ -224,6 +226,30 @@ human; 1 error.`,
 	cmd.Flags().BoolVar(&keep, "keep", false, "keep the run directory (checkout, context files, agent transcripts)")
 	cmd.MarkFlagsMutuallyExclusive("verbose", "quiet")
 	return cmd
+}
+
+// actionsRun reports the GitHub Actions workflow run this process is a job
+// of, from the variables every job gets: the ID of the run and the path of
+// its workflow file. Both are zero outside GitHub Actions, and for a pull
+// request that is not in the repository the job runs in (project, on the
+// server at base): a run ID or a workflow path means nothing elsewhere.
+func actionsRun(getenv func(string) string, base, project string) (runID int64, workflow string) {
+	if getenv("GITHUB_ACTIONS") != "true" {
+		return 0, ""
+	}
+	if repo := getenv("GITHUB_REPOSITORY"); repo == "" || !strings.EqualFold(repo, project) || !strings.EqualFold(strings.TrimRight(getenv("GITHUB_SERVER_URL"), "/"), base) {
+		return 0, ""
+	}
+	runID, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
+	if err != nil || runID <= 0 {
+		return 0, ""
+	}
+	// GITHUB_WORKFLOW_REF is "owner/repo/.github/workflows/x.yml@refs/heads/main".
+	ref, _, _ := strings.Cut(getenv("GITHUB_WORKFLOW_REF"), "@")
+	if repo := getenv("GITHUB_REPOSITORY"); repo != "" && strings.HasPrefix(ref, repo+"/") {
+		workflow = strings.TrimPrefix(ref, repo+"/")
+	}
+	return runID, workflow
 }
 
 // iterateOpts is what differs between the callers of iterate.

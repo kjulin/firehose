@@ -128,7 +128,7 @@ The watcher holds the forge token and starts the agents, so run it under an acco
 
 ## Where to see it on the merge request
 
-- **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI.
+- **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI. When firehose runs as a GitHub Actions job on a pull request of the same repository, it also leaves out the check of its own workflow run, and those of other runs of that workflow file started by `pull_request_target`, so that it does not wait for itself. The workflow that runs firehose must have no other job: firehose cannot tell a sibling job from its own, and stops with an error instead of ignoring it.
 - **In one comment per commit:** the result, the reason and a line of facts, with the details folded.
 - **In review threads:** one per finding.
 
@@ -272,7 +272,7 @@ A fine-grained personal access token for the repository needs these repository p
 | Issues | Read and write | The status comment |
 | Checks | Read | CI state |
 | Commit statuses | Read and write | CI state; firehose's own line in the checks |
-| Actions | Read | Logs of failed jobs (optional) |
+| Actions | Read | Logs of failed jobs (optional). Required when firehose runs as a GitHub Actions job, to tell its own workflow's checks from CI; for `GITHUB_TOKEN`, grant `permissions: actions: read` |
 
 For a dry run, read access to all of them is enough. A dry run under another account than the one firehose usually runs as must name that account in `forge.status_accounts` of the operator config. Otherwise the line that account left on the commit counts as CI: "waiting for a person" as CI that never finishes, "the run failed" as red CI. The same holds for any run whose token cannot write commit statuses.
 
