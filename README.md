@@ -130,12 +130,13 @@ The watcher holds the forge token and starts the agents, so run it under an acco
 
 Instead of a watcher, a workflow can run one iteration when a pull request is opened, when commits are pushed to it, and when the opt-in label is added. This repository's own workflow is [`.github/workflows/firehose.yml`](.github/workflows/firehose.yml); copy it and replace the build step with an install of a released firehose.
 
-It needs two repository secrets:
+It needs two repository secrets: the forge token, and one of the two credentials for Claude Code.
 
 | Secret | What |
 |---|---|
 | `FIREHOSE_GITHUB_TOKEN` | The token of firehose's own account. The workflow's built-in token will not do: pushes made with it do not start workflows, so a fix by the steward would not be followed by CI or by the next iteration. |
-| `ANTHROPIC_API_KEY` | For Claude Code. |
+| `ANTHROPIC_API_KEY` | An Anthropic API key. Used when both credentials are set. Can carry a spending limit and is not tied to a person; the choice for a team. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | A token for a Claude subscription, made with `claude setup-token`. Every run then counts against that person's usage limits, and a run that reaches the limit fails. Check that your plan allows this use. |
 
 What matters in the workflow, if you write your own:
 

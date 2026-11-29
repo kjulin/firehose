@@ -63,9 +63,24 @@ jobs:
       - name: Run firehose
         env:
           FIREHOSE_GITHUB_TOKEN: ${{ secrets.FIREHOSE_GITHUB_TOKEN }}
+          # Claude Code needs one of these two. The API key is used when both
+          # are set.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
+          # A secret that is not set arrives as an empty variable. Remove it,
+          # so that Claude Code does not take an empty value for a credential.
+          if [ -z "$ANTHROPIC_API_KEY" ]; then unset ANTHROPIC_API_KEY; else unset CLAUDE_CODE_OAUTH_TOKEN; fi
+          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then unset CLAUDE_CODE_OAUTH_TOKEN; fi
+          if [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+            echo "::error::Set the repository secret ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN."
+            exit 1
+          fi
+          if [ -z "$FIREHOSE_GITHUB_TOKEN" ]; then
+            echo "::error::Set the repository secret FIREHOSE_GITHUB_TOKEN to the token of firehose's own account."
+            exit 1
+          fi
           code=0
           "$RUNNER_TEMP/firehose" --config "$RUNNER_TEMP/firehose.yml" run "$PR_URL" || code=$?
           # 10 (a fix was pushed, the push starts the next run) and 20 (waiting
