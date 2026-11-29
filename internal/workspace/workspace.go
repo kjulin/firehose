@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -229,50 +228,30 @@ func Truncated(patch []byte) bool {
 	return bytes.Equal(patch, m) || bytes.HasSuffix(patch, append([]byte("\n"), m...))
 }
 
-// CommitsSince returns how many commits head has on top of anc. ok is false
-// when anc is not in the mirror or is not an ancestor of head, for example
-// after a force-push.
-func (r *Repo) CommitsSince(ctx context.Context, anc, head string) (n int, ok bool) {
-	if checkRev(anc, head) != nil || !r.Has(ctx, anc) {
-		return 0, false
-	}
-	g := r.git()
-	if _, err := g.run(ctx, "merge-base", "--is-ancestor", anc, head); err != nil {
-		return 0, false
-	}
-	out, err := g.text(ctx, "rev-list", "--count", anc+".."+head, "--")
-	if err != nil {
-		return 0, false
-	}
-	if n, err = strconv.Atoi(out); err != nil {
-		return 0, false
-	}
-	return n, true
-}
-
 var trailerKey = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
-// CountTrailer counts the commits in base..head whose message carries a
-// trailer with the given key (e.g. "Firehose-Steward"), as parsed by git.
-func (r *Repo) CountTrailer(ctx context.Context, base, head, key string) (int, error) {
+// TrailerCommits returns the commits in base..head whose message carries a
+// trailer with the given key, newest first.
+func (r *Repo) TrailerCommits(ctx context.Context, base, head, key string) ([]string, error) {
 	if err := checkRev(base, head); err != nil {
-		return 0, err
+		return nil, err
 	}
 	key = strings.TrimSuffix(key, ":")
 	if !trailerKey.MatchString(key) {
-		return 0, fmt.Errorf("workspace: invalid trailer key %q", key)
+		return nil, fmt.Errorf("workspace: invalid trailer key %q", key)
 	}
-	out, err := r.git().run(ctx, "log", "--format=%x00%(trailers:key="+key+",only)", base+".."+head, "--")
+	out, err := r.git().run(ctx, "log", "--format=%x00%H%x01%(trailers:key="+key+",only)", base+".."+head, "--")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n := 0
+	var shas []string
 	for rec := range bytes.SplitSeq(out, []byte{0}) {
-		if len(bytes.TrimSpace(rec)) > 0 {
-			n++
+		sha, trailers, _ := bytes.Cut(rec, []byte{1})
+		if len(bytes.TrimSpace(trailers)) > 0 {
+			shas = append(shas, string(bytes.TrimSpace(sha)))
 		}
 	}
-	return n, nil
+	return shas, nil
 }
 
 // NewRun creates Root (a fresh private directory, mode 0700), a detached

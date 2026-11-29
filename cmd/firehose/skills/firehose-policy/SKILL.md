@@ -114,7 +114,7 @@ agents:
 ci_files: ['.gitlab-ci.yml', 'ci/**']  # CI definitions; always top tier and protected.
                                        # Default: .gitlab-ci.yml, .gitlab/ci/**, .github/workflows/**
 ci_timeout: 60m                        # how long to wait for the pipeline
-budget: { per_call_usd: 5, per_mr_usd: 25 }
+budget: { per_call_usd: 5, per_run_usd: 25 }
 escalation: { mention: [author] }      # author, reviewers, or a username
 ```
 

@@ -9,19 +9,31 @@ import (
 )
 
 // awaitCI waits until CI on the head commit has finished and writes its
-// result. Then it reads the merge request again: CI takes time, and people
-// may have commented, pushed or switched firehose off while it ran.
+// result. CI takes time, so it then writes the merge request and its
+// comments again, as they are now: that is what the approver and the steward
+// work from.
 func (it *iteration) awaitCI() *end {
 	it.status(forge.StatusPending, "waiting for CI")
 	ci, e := it.waitCI()
 	if e != nil {
 		return e
 	}
-	if err := it.work.put(fileCI, newCIRec(ci)); err != nil {
+	mr, e := it.liveRec()
+	if e != nil {
+		return e
+	}
+	comments, err := it.Forge.ListComments(it.ctx, it.ref)
+	if err != nil {
 		return it.fail(err)
 	}
-	_, _, e = it.refresh()
-	return e
+	for name, content := range map[string]any{
+		fileCI: newCIRec(ci), fileMR: mr, fileComments: newCommentRecs(comments, it.self),
+	} {
+		if err := it.work.put(name, content); err != nil {
+			return it.fail(err)
+		}
+	}
+	return nil
 }
 
 // waitCI blocks until the pipeline for the head SHA reaches a final state.

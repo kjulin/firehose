@@ -16,11 +16,11 @@ import (
 func (it *iteration) classify() *end {
 	ev := it.Events
 	var mr mrRec
-	var hist historyRec
 	if err := it.work.must(fileMR, &mr); err != nil {
 		return it.fail(err)
 	}
-	if err := it.work.must(fileHistory, &hist); err != nil {
+	fixes, err := it.stewardCommits(mr.BaseSHA)
+	if err != nil {
 		return it.fail(err)
 	}
 	it.status(forge.StatusPending, "classifying")
@@ -43,7 +43,7 @@ func (it *iteration) classify() *end {
 	if err = it.work.put(fileClassify, cl); err != nil {
 		return it.fail(err)
 	}
-	if err = it.work.put(filePolicy, it.allowed(cl.Tier, hist)); err != nil {
+	if err = it.work.put(filePolicy, it.allowed(cl.Tier, len(fixes))); err != nil {
 		return it.fail(err)
 	}
 
@@ -80,19 +80,19 @@ func (it *iteration) classify() *end {
 	if err = it.work.put(fileClassify, cl); err != nil {
 		return it.fail(err)
 	}
-	if err = it.work.put(filePolicy, it.allowed(cl.Tier, hist)); err != nil {
+	if err = it.work.put(filePolicy, it.allowed(cl.Tier, len(fixes))); err != nil {
 		return it.fail(err)
 	}
 	return it.checkpoint()
 }
 
 // allowed is what the policy and the operator allow on a merge request of tier.
-func (it *iteration) allowed(tier string, hist historyRec) policyRec {
+func (it *iteration) allowed(tier string, fixRoundsUsed int) policyRec {
 	approve, merge := config.EffectiveCeilings(it.policy, it.Operator)
 	paths := it.policy.Agents.Steward.Paths
 	return policyRec{
 		Tier: tier, Tiers: it.policy.Tiers, ApproveCeiling: approve, MergeCeiling: merge,
-		FixRoundsUsed: hist.FixRoundsUsed, FixRoundsMax: it.policy.MaxEditRounds(),
+		FixRoundsUsed: fixRoundsUsed, FixRoundsMax: it.policy.MaxEditRounds(),
 		StewardMayEdit:     orEmpty(paths.Allow),
 		StewardMayNotEdit:  append(append([]string{}, paths.Deny...), it.policy.ProtectedGlobs()...),
 		ApprovalNeedsGreen: it.policy.RequireCIGreen(),

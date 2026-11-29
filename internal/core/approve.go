@@ -177,9 +177,13 @@ func (it *iteration) approveAndMerge() *end {
 		return &end{result: Approved}
 	}
 
-	mr, comments, e := it.refresh()
+	mr, e := it.liveRec()
 	if e != nil {
 		return e
+	}
+	comments, err := it.Forge.ListComments(ctx, it.ref)
+	if err != nil {
+		return it.fail(err)
 	}
 	g := it.eligibility(mr, cl, ci, comments)
 	hard := g.blocked()

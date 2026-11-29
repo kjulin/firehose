@@ -90,5 +90,5 @@ agents:
     max_merge_tier: high
     require: { ci_green: true }
 
-budget: { per_call_usd: 5, per_mr_usd: 25 }
+budget: { per_call_usd: 5, per_run_usd: 25 }
 escalation: { mention: [author] }

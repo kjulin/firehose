@@ -61,7 +61,7 @@ Each iteration works in a private directory that is removed afterwards. `firehos
 | In it | Content |
 |---|---|
 | `repo/` | The checkout of the head commit. The only place the steward can write. |
-| `work/` | One file per stage, written by firehose: `mr.json`, `comments.json`, `diff.patch`, `history.json`, `classify.json`, `policy.json`, `review.json`, `ci.json`, `steward.json`, `approver.json`, `spend.json`. |
+| `work/` | One file per stage, written by firehose: `mr.json`, `comments.json`, `diff.patch`, `classify.json`, `policy.json`, `review.json`, `ci.json`, `steward.json`, `approver.json`, `spend.json`. |
 
 The stages of an iteration pass their results on through `work/`, and the agents read the same files. So the directory shows how far a run got and what each stage concluded. The state on the merge request is these files, stored at the end of a run. Firehose checks that the files are what it wrote before it reads them back, and stops the run if one was changed.
 

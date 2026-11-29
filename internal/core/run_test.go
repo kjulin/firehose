@@ -284,9 +284,10 @@ func lookingReviewer(e *env, n int) (prompts, since *[]string) {
 	return prompts, since
 }
 
-// After a force-push the reviewed commit is no ancestor of the head: the round
-// still counts, and there is no since-last-review.patch.
-func TestReviewRoundAfterForcePushHasNoDiffSinceTheLastReview(t *testing.T) {
+// The review round counts the steward's fixes, which are in the history of
+// the branch. A push by a person, with no fix before it, gets a first review
+// of the whole diff.
+func TestReviewAfterAPushByAPersonIsAFirstReview(t *testing.T) {
 	e := newEnv(t, nil)
 	prompts, since := lookingReviewer(e, 2)
 	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}})
@@ -294,21 +295,18 @@ func TestReviewRoundAfterForcePushHasNoDiffSinceTheLastReview(t *testing.T) {
 
 	write(t, filepath.Join(e.seed, "src/a.txt"), "one\nrewritten\n")
 	git(t, e.seed, "add", "-A")
-	git(t, e.seed, "commit", "--amend", "-m", "rewritten")
-	forced := git(t, e.seed, "rev-parse", "HEAD")
-	git(t, e.seed, "push", "--force", e.remote, "feature")
-	e.forge.SetHead(forced)
-	e.forge.CI[forced] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	git(t, e.seed, "commit", "-m", "rewritten")
+	pushed := git(t, e.seed, "rev-parse", "HEAD")
+	git(t, e.seed, "push", e.remote, "feature")
+	e.forge.SetHead(pushed)
+	e.forge.CI[pushed] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
 	e.mustRun(Merged)
 
 	if len(*prompts) != 2 {
 		t.Fatalf("reviewer ran %d times", len(*prompts))
 	}
 	p := (*prompts)[1]
-	if !strings.Contains(p, "- Review round: 2\n") {
-		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
-	}
-	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+	if !strings.Contains(p, "- Review round: 1\n") || (*since)[1] != "" {
 		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
 	}
 }
@@ -344,8 +342,10 @@ func TestReviewRoundDiffStartsAtTheClosestReviewedCommit(t *testing.T) {
 func TestReviewRoundAfterMergeOfTargetHasNoDiffSinceTheLastReview(t *testing.T) {
 	e := newEnv(t, nil)
 	prompts, since := lookingReviewer(e, 2)
-	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}})
-	e.mustRun(Escalated)
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
+	e.mustRun(Pushed)
+	git(t, e.seed, "fetch", e.remote, "feature")
+	git(t, e.seed, "reset", "--hard", "FETCH_HEAD")
 
 	git(t, e.seed, "checkout", "main")
 	write(t, filepath.Join(e.seed, "src/b.txt"), "from main\n")
@@ -1125,9 +1125,9 @@ func TestFixableRejectionGoesToTheSteward(t *testing.T) {
 	}
 }
 
-// The approver takes time. What people switch off while it runs must stop a
-// steward that has not started yet.
-func TestBrakeSetWhileTheApproverRunsStopsTheSteward(t *testing.T) {
+// The approver and the steward take time. What people switch off while they
+// run holds for the push: the merge request is read again immediately before.
+func TestBrakeSetWhileTheAgentsRunStopsThePush(t *testing.T) {
 	for name, tc := range map[string]struct {
 		brake func(e *env)
 		want  Result
@@ -1143,8 +1143,8 @@ func TestBrakeSetWhileTheApproverRunsStopsTheSteward(t *testing.T) {
 				Do:     func(runner.Task) error { tc.brake(e); return nil },
 			}}
 			e.mustRun(tc.want)
-			if e.calls(runner.RoleSteward) != 0 || git(t, e.remote, "rev-parse", "refs/heads/feature") != e.head {
-				t.Fatalf("steward calls %d, or a fix was pushed", e.calls(runner.RoleSteward))
+			if git(t, e.remote, "rev-parse", "refs/heads/feature") != e.head {
+				t.Fatal("a fix was pushed")
 			}
 		})
 	}
@@ -1325,14 +1325,18 @@ func TestSkips(t *testing.T) {
 
 func TestBudgetStopsAgents(t *testing.T) {
 	e := newEnv(t, nil)
+	// What earlier runs cost does not count: the budget is per run.
 	prior := &State{V: 1, SHA: "0000000000000000000000000000000000000000", CostUSD: 1000}
 	e.forge.AddComment(e.forge.SelfName, prior.render())
 	git(t, e.seed, "checkout", "main")
-	write(t, filepath.Join(e.seed, ".firehose.yml"), testPolicy+"budget: {per_mr_usd: 5}\n")
+	write(t, filepath.Join(e.seed, ".firehose.yml"), testPolicy+"budget: {per_run_usd: 5}\n")
 	git(t, e.seed, "commit", "-am", "budget")
 	git(t, e.seed, "push", e.remote, "main")
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
+		Output: map[string]any{"summary": "fine", "findings": []any{}}, Usage: runner.Usage{CostUSD: 6},
+	}}
 	out := e.mustRun(Escalated)
-	if !strings.Contains(out.Reason, "budget") || len(e.runner.Calls) != 0 {
+	if !strings.Contains(out.Reason, "budget for this run is used up ($6.00 of $5.00)") || e.calls(runner.RoleReviewer) != 1 || e.calls(runner.RoleApprover) != 0 {
 		t.Fatalf("reason %q, calls %d", out.Reason, len(e.runner.Calls))
 	}
 }

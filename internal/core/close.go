@@ -144,7 +144,6 @@ func (it *iteration) state() (*State, error) {
 		return nil, err
 	} else if ok {
 		st.Review = &Review{Summary: rev.Summary, Findings: rev.Findings}
-		st.Base, st.Truncated = rev.Base, rev.Truncated
 	}
 	if ok, err := it.work.get(fileSteward, &stw); err != nil {
 		return nil, err

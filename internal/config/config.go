@@ -85,7 +85,7 @@ type ApproverSpec struct {
 
 type Budget struct {
 	PerCallUSD float64 `yaml:"per_call_usd"`
-	PerMRUSD   float64 `yaml:"per_mr_usd"`
+	PerRunUSD  float64 `yaml:"per_run_usd"` // all agents of one run together
 }
 
 type Escalation struct {

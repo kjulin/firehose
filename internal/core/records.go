@@ -98,24 +98,6 @@ func forgeComments(recs []commentRec) []forge.Comment {
 	return out
 }
 
-// historyRec is what firehose recorded on this merge request before this run.
-type historyRec struct {
-	// Reviewed lists the earlier commits that have a recorded review.
-	Reviewed []reviewedRec `json:"reviewed_commits"`
-	// EarlierCostUSD is what the agents cost on other commits.
-	EarlierCostUSD float64 `json:"earlier_cost_usd"`
-	// PostedFindings are the keys of the finding threads that exist.
-	PostedFindings []string `json:"posted_findings"`
-	// FixRoundsUsed counts the steward's commits on this merge request.
-	FixRoundsUsed int `json:"fix_rounds_used"`
-}
-
-type reviewedRec struct {
-	SHA       string `json:"sha"`
-	Base      string `json:"base,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-}
-
 // classifyRec is the tier and how it came about.
 type classifyRec struct {
 	Tier      string       `json:"tier"`
@@ -144,7 +126,6 @@ type reviewRec struct {
 	Round     int             `json:"round"` // 1 for the first review of the merge request
 	Summary   string          `json:"summary"`
 	Findings  []forge.Finding `json:"findings"`
-	Base      string          `json:"base"`                // merge base the review was made against
 	Truncated bool            `json:"truncated,omitempty"` // the review saw a diff that was cut short
 }
 
