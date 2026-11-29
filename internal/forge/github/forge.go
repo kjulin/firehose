@@ -323,9 +323,9 @@ func (c *Client) Approve(ctx context.Context, ref forge.ChangeRef, sha string) e
 	if errors.As(err, &ae) {
 		switch ae.Status {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-			return fmt.Errorf("github: approve refused: the token needs write access to pull requests: %w", ae)
+			return fmt.Errorf("github: approve refused: the token needs write access to pull requests: %w: %w", forge.ErrRefused, ae)
 		case http.StatusUnprocessableEntity:
-			return fmt.Errorf("github: approve rejected by GitHub (an author cannot approve their own pull request): %w", ae)
+			return fmt.Errorf("github: approve rejected by GitHub (an author cannot approve their own pull request): %w: %w", forge.ErrRefused, ae)
 		}
 	}
 	if err != nil {
@@ -363,9 +363,9 @@ func (c *Client) Merge(ctx context.Context, ref forge.ChangeRef, sha string) err
 	case http.StatusConflict:
 		return fmt.Errorf("github: merge: %w (%s)", forge.ErrSHAMismatch, ae.Message)
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		return fmt.Errorf("github: merge refused: the token needs write access to the repository contents: %w", ae)
+		return fmt.Errorf("github: merge refused: the token needs write access to the repository contents: %w: %w", forge.ErrRefused, ae)
 	case http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
-		return fmt.Errorf("github: merge rejected by GitHub (not mergeable, blocked by branch protection, or merge commits are disabled): %w", ae)
+		return fmt.Errorf("github: merge rejected by GitHub (not mergeable, blocked by branch protection, or merge commits are disabled): %w: %w", forge.ErrRefused, ae)
 	}
 	return err
 }

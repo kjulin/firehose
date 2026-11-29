@@ -380,7 +380,7 @@ func TestApprove(t *testing.T) {
 		g.on("GET "+prAPI, reply(200, pr(sha)))
 		g.on("POST "+prAPI+"/reviews", reply(422, `{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"]}`))
 		err := g.Approve(ctx, ref, sha)
-		if err == nil || !strings.Contains(err.Error(), "own pull request") {
+		if !errors.Is(err, forge.ErrRefused) || errors.Is(err, forge.ErrSHAMismatch) || !strings.Contains(err.Error(), "own pull request") {
 			t.Errorf("err = %v", err)
 		}
 	})

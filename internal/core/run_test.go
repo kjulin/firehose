@@ -561,6 +561,85 @@ func TestSupersededWhenTheForgeLagsBehindAForcePush(t *testing.T) {
 	}
 }
 
+// approverThen makes the approver approve and run do while it "works", which
+// stands for a person acting on the merge request during the agent's run.
+func (e *env) approverThen(do func()) {
+	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
+		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false},
+		Do:     func(runner.Task) error { do(); return nil },
+	}}
+}
+
+// Every documented brake still works when it is set while the agents run.
+func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
+	tests := []struct {
+		name     string
+		do       func(e *env)
+		want     Result
+		approved int
+		reason   string
+	}{
+		{"off label", func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped, 0, "switched off"},
+		{"off comment", func(e *env) { e.forge.AddComment("alice", "/firehose off") }, Skipped, 0, "switched off"},
+		{"no-approve label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-approve"} }, Escalated, 0, "approval was switched off"},
+		{"approve off comment", func(e *env) { e.forge.AddComment("alice", "/firehose approve off") }, Escalated, 0, "approval was switched off"},
+		{"review thread", func(e *env) { e.forge.AddThread("alice", "Please wait.", false) }, Escalated, 0, "1 unresolved review thread(s) from people"},
+		{"draft", func(e *env) { e.forge.Change.Draft = true }, Escalated, 0, "merge request is a draft"},
+		{"closed", func(e *env) { e.forge.Change.State = forge.StateClosed }, Skipped, 0, "merge request is closed"},
+		{"no-merge label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-merge"} }, Approved, 1, ""},
+		{"merge off comment", func(e *env) { e.forge.AddComment("alice", "/firehose merge off") }, Approved, 1, ""},
+		// Someone without write access cannot stop it.
+		{"comment without permission", func(e *env) { e.forge.AddComment("mallory", "/firehose off") }, Merged, 1, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.approverThen(func() { tt.do(e) })
+			out := e.mustRun(tt.want)
+			if len(e.forge.Approved) != tt.approved {
+				t.Errorf("approved %v, want %d", e.forge.Approved, tt.approved)
+			}
+			if wantMerged := tt.want == Merged; (len(e.forge.Merged) == 1) != wantMerged {
+				t.Errorf("merged %v", e.forge.Merged)
+			}
+			if !strings.Contains(out.Reason, tt.reason) {
+				t.Errorf("reason = %q, want it to contain %q", out.Reason, tt.reason)
+			}
+		})
+	}
+}
+
+// A refusal by the forge is not an error of the run: it is recorded and a
+// person is asked, and nothing is retried.
+func TestApprovalRefusedByTheForgeEscalates(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = fmt.Errorf("fake: approve rejected (an author cannot approve their own pull request): %w", forge.ErrRefused)
+	out := e.mustRun(Escalated)
+	if out.ExitCode() != 20 || !strings.Contains(out.Reason, "the forge refused firehose's approval") || !strings.Contains(out.Reason, "own pull request") {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
+		t.Fatal("approved or merged")
+	}
+	var status, escalation bool
+	for _, c := range e.forge.Comments {
+		status = status || (strings.Contains(c.Body, "ESCALATED") && !strings.Contains(c.Body, "In progress"))
+		escalation = escalation || strings.Contains(c.Body, "needs a human")
+	}
+	if !status || !escalation {
+		t.Fatalf("status recorded %v, escalation posted %v:\n%+v", status, escalation, e.forge.Comments)
+	}
+}
+
+// Any other failure of the approve call stays an error.
+func TestApprovalFailureThatIsNotARefusalIsAnError(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Err["Approve"] = errors.New("fake: connection reset")
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestNoPipelineBlocksApproval(t *testing.T) {
 	e := newEnv(t, nil)
 	delete(e.forge.CI, e.head)

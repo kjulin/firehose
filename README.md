@@ -205,6 +205,10 @@ People can switch parts of firehose off for a single merge request. These can on
 
 An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
 
+Firehose reads all of these again immediately before it approves, so they also work while an iteration is running.
+
+If the forge itself refuses the approval, for example because firehose runs under the author's own account, the iteration ends as `ESCALATED` with the forge's reason.
+
 ## Security model
 
 - **Only firehose holds the forge token.** Agents get files to read and return a structured result. Firehose itself posts, commits, pushes, approves and merges.
