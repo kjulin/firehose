@@ -45,8 +45,8 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (Outcome, error) {
 
 // pipeline is one iteration:
 //
-//	open -> classify -> review -> wait for CI -> approver -> merge
-//	                                                      -> steward -> push
+//	preflight -> prepare -> classify -> review -> wait for CI -> approver -> merge
+//	                                                                  -> steward -> push
 //
 // A stage returns nil to let the next one run, or the end of the iteration.
 // The approver answers one question: is this commit ready to merge? If it
@@ -54,7 +54,7 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (Outcome, error) {
 // other one: can I make it ready? It pushes a fix, and the next iteration
 // starts over on the new commit, or it hands the merge request to a person.
 func (it *iteration) pipeline() *end {
-	if e := inOrder(it.open, it.classify, it.review, it.awaitCI); e != nil {
+	if e := inOrder(it.preflight, it.prepare, it.classify, it.review, it.awaitCI); e != nil {
 		return e
 	}
 	switch ready, e := it.approver(); {

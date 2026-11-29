@@ -94,11 +94,11 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 		})}
 	e.mustRun(Pushed)
 
-	first := []string{"classify.json", "comments.json", "diff.patch", "history.json", "mr.json", "policy.json", "spend.json"}
+	first := []string{"classify.json", "comments.json", "diff.patch", "mr.json", "policy.json"}
 	want := map[runner.Role][]string{
 		runner.RoleReviewer: first,
-		runner.RoleApprover: append(slices.Clone(first), "ci.json", "review.json"),
-		runner.RoleSteward:  append(slices.Clone(first), "ci.json", "review.json", "approver.json"),
+		runner.RoleApprover: append(slices.Clone(first), "ci.json", "review.json", "spend.json"),
+		runner.RoleSteward:  append(slices.Clone(first), "ci.json", "review.json", "spend.json", "approver.json"),
 	}
 	for role, files := range want {
 		slices.Sort(files)
@@ -134,7 +134,7 @@ func TestAChangedWorkDirectoryStopsTheRun(t *testing.T) {
 			if err := os.Remove(filepath.Join(dir, "mr.json")); err != nil {
 				return err
 			}
-			return os.Symlink(filepath.Join(dir, "history.json"), filepath.Join(dir, "mr.json"))
+			return os.Symlink(filepath.Join(dir, "diff.patch"), filepath.Join(dir, "mr.json"))
 		},
 	}
 	for name, change := range tamper {

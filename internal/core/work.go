@@ -32,7 +32,6 @@ const (
 	fileMR       = "mr.json"                 // open, refreshed after CI and before approving: the merge request
 	fileComments = "comments.json"           // open, refreshed with it: the comment history
 	fileDiff     = "diff.patch"              // open: base..head
-	fileHistory  = "history.json"            // open: what firehose recorded on earlier runs
 	fileClassify = "classify.json"           // classify: the tier and why
 	filePolicy   = "policy.json"             // classify: what the policy allows on this merge request
 	fileSince    = "since-last-review.patch" // review: what changed since the commit reviewed last
@@ -40,7 +39,7 @@ const (
 	fileCI       = "ci.json"                 // ci: state and failed jobs
 	fileSteward  = "steward.json"            // steward: its move and its account of it
 	fileApprover = "approver.json"           // approver: its verdict and reasons
-	fileSpend    = "spend.json"              // every agent call: what this commit has cost
+	fileSpend    = "spend.json"              // every agent call: what this run has cost
 )
 
 type workdir struct {

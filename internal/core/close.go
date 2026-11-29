@@ -20,8 +20,8 @@ import (
 // comment that asks for a person, the status line on the commit, the run
 // directory and the result line.
 //
-// An iteration that open turned away before it began (not open, not enabled,
-// already done) leaves no record: there is no work directory.
+// An iteration that preflight turned away (not open, not enabled, switched off)
+// leaves no record: there is no work directory.
 func (it *iteration) close(e *end) (Outcome, error) {
 	out := Outcome{SHA: it.head, Result: e.result, Reason: e.reason, NewSHA: e.newSHA}
 	err := e.err
@@ -49,6 +49,9 @@ func (it *iteration) close(e *end) (Outcome, error) {
 		}
 	}
 
+	if err == nil && it.work != nil {
+		it.collapseOlder()
+	}
 	it.finalStatus(out, err)
 	if it.run != nil {
 		keep := it.KeepRun || err != nil
@@ -141,7 +144,6 @@ func (it *iteration) state() (*State, error) {
 		return nil, err
 	} else if ok {
 		st.Review = &Review{Summary: rev.Summary, Findings: rev.Findings}
-		st.Base, st.Truncated = rev.Base, rev.Truncated
 	}
 	if ok, err := it.work.get(fileSteward, &stw); err != nil {
 		return nil, err
@@ -256,4 +258,26 @@ func (it *iteration) movedTo(now string) string {
 		return fmt.Sprintf("the head is no longer %s; run again", short(it.head))
 	}
 	return fmt.Sprintf("the head moved from %s to %s; run again", short(it.head), short(now))
+}
+
+// collapseOlder folds away the status comments of earlier commits, now that
+// this commit has its own.
+func (it *iteration) collapseOlder() {
+	if it.DryRun {
+		return
+	}
+	comments, err := it.Forge.ListComments(it.ctx, it.ref)
+	if err != nil {
+		it.Events.Verbosef("firehose", "could not read the older status comments: %v", err)
+		return
+	}
+	for sha, s := range loadStates(comments, it.self) {
+		if sha == it.head || s.Superseded {
+			continue
+		}
+		s.Superseded = true
+		if err := it.Forge.UpsertComment(it.ctx, it.ref, statusKey(sha), s.render()); err != nil {
+			it.Events.Verbosef("firehose", "could not mark %s superseded: %v", short(sha), err)
+		}
+	}
 }

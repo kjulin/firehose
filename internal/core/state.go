@@ -65,8 +65,6 @@ type State struct {
 	AgentPass  *AgentPass   `json:"agent_pass,omitempty"`
 	Policy     *PolicyCheck `json:"policy_check,omitempty"`
 	Review     *Review      `json:"review,omitempty"`
-	Base       string       `json:"base,omitempty"`      // merge base the review was made against
-	Truncated  bool         `json:"truncated,omitempty"` // the review saw a truncated diff.patch
 	Steward    *StewardRec  `json:"steward,omitempty"`
 	Approver   *ApproverRec `json:"approver,omitempty"`
 	Result     Result       `json:"result,omitempty"`

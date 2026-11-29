@@ -114,7 +114,7 @@ agents:
 ci_files: ['.gitlab-ci.yml', 'ci/**']  # CI definitions; always top tier and protected.
                                        # Default: .gitlab-ci.yml, .gitlab/ci/**, .github/workflows/**
 ci_timeout: 60m                        # how long to wait for the pipeline
-budget: { per_call_usd: 5, per_mr_usd: 25 }
+budget: { per_call_usd: 5, per_run_usd: 25 }
 escalation: { mention: [author] }      # author, reviewers, or a username
 ```
 
@@ -196,7 +196,7 @@ Going live, in order:
 These can only tighten the policy:
 
 - Labels: `firehose:off`, `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`
-- Comments from users who can push: `/firehose off`, `/firehose steward off`, `/firehose approve off`, `/firehose merge off`, and `on` to undo.
+- Labels are the only switches; there are no comment commands. A label must exist in the project before anyone can set it.
 
 ## When a result is surprising
 

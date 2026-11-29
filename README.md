@@ -26,6 +26,8 @@ flowchart LR
 
 `firehose run <merge request URL>` performs one iteration on the current head commit:
 
+First it checks that it should run at all: the merge request is open, the policy on the target branch enables it, and nobody set the `firehose:off` label. Then, always from scratch:
+
 1. **Classify.** Rules written in [CEL](https://cel.dev) map facts about the diff to a risk tier. The highest tier that fires wins. An optional agent pass may raise the tier, never lower it.
 2. **Review.** An agent reviews the diff and posts findings as threads. After a push it checks its earlier findings and what changed since, and raises something new elsewhere only if it is major.
 3. **Wait for CI** on the head commit.

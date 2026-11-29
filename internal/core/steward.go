@@ -22,13 +22,6 @@ const (
 // person. It is not asked when firehose could not push a fix anyway.
 func (it *iteration) steward() *end {
 	ctx, ev := it.ctx, it.Events
-	// The approver took time, and people act in the meantime: someone may
-	// have switched firehose or its fixes off, or opened a thread.
-	if it.work.has(fileApprover) {
-		if _, _, e := it.refresh(); e != nil {
-			return e
-		}
-	}
 	var mr mrRec
 	var pol policyRec
 	for name, v := range map[string]any{fileMR: &mr, filePolicy: &pol} {
@@ -129,6 +122,14 @@ func (it *iteration) push() *end {
 			return it.fail(err)
 		}
 	}
+	// The approver and the steward took time. What a person switched off
+	// meanwhile holds for the push.
+	if !it.observe {
+		var e *end
+		if mr, e = it.liveRec(); e != nil {
+			return e
+		}
+	}
 	changed, used := rec.Changed, pol.FixRoundsUsed
 	if len(changed) == 0 {
 		return it.needsPerson("steward chose to fix but changed no files")
@@ -175,4 +176,11 @@ func (it *iteration) push() *end {
 		return it.fail(err)
 	}
 	return &end{result: Pushed, newSHA: newSHA, reason: "run again for " + short(newSHA)}
+}
+
+// stewardCommits returns the fixes the steward has pushed to this merge
+// request, newest first. They are in the history of the branch, so nothing
+// about them has to be remembered anywhere else.
+func (it *iteration) stewardCommits(base string) ([]string, error) {
+	return it.repo.TrailerCommits(it.ctx, base, it.head, stewardTrailer)
 }

@@ -173,8 +173,9 @@ func TestCheckOtherStates(t *testing.T) {
 	})
 }
 
-// Run does nothing more for a commit it approved live, and records nothing.
-// Check must agree, or a change would be due on every poll for good.
+// A commit firehose approved live needs no further run, whatever happens on
+// the merge request afterwards. Run itself would run again in full if asked;
+// that it is not asked is Check's job.
 func TestCheckIsNotDueAfterALiveApproval(t *testing.T) {
 	e := newEnv(t, nil)
 	e.forge.Change.Labels = []string{"firehose:no-merge"}
@@ -184,12 +185,6 @@ func TestCheckIsNotDueAfterALiveApproval(t *testing.T) {
 	e.wantNotDue("already approved for this commit")
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRed, PipelineID: "2"}}
 	e.wantNotDue("already approved for this commit")
-	// What Check says is what Run does.
-	calls := len(e.runner.Calls)
-	e.mustRun(Approved)
-	if len(e.runner.Calls) != calls {
-		t.Fatal("agents ran again after approval")
-	}
 	// A push is a new commit, with no run yet.
 	e.forge.SetHead(movedHead)
 	e.wantDue("no run on " + short(movedHead) + " yet")

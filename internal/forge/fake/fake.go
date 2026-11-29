@@ -164,6 +164,8 @@ func (f *Forge) PostFinding(_ context.Context, _ forge.ChangeRef, sha string, fi
 		return err
 	}
 	f.Findings = append(f.Findings, PostedFinding{SHA: sha, Finding: fi, Body: body})
+	// As on a real forge, a finding is a review thread that later reads return.
+	f.add(forge.Comment{Author: f.SelfName, Body: body, Path: fi.File, Line: fi.Line, Resolvable: true})
 	return nil
 }
 

@@ -104,7 +104,7 @@ type iteration struct {
 	remote forge.GitRemote
 	repo   *workspace.Repo
 	run    *workspace.Run
-	work   *workdir // nil until open has decided that the iteration takes place
+	work   *workdir // nil until prepare: before that the iteration leaves no record
 
 	agentRuns int  // agent calls so far, for transcript names
 	statusSet bool // a commit status was written, so the run must leave a final one
@@ -185,17 +185,12 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 	if !ok {
 		return "", fmt.Errorf("agents.%s: unknown runner %q", role, spec.Runner)
 	}
-	var hist historyRec
-	var spend spendRec
-	if err := it.work.must(fileHistory, &hist); err != nil {
+	var spend spendRec // what the agents of this run have cost so far
+	if _, err := it.work.get(fileSpend, &spend); err != nil {
 		return "", err
 	}
-	if err := it.work.must(fileSpend, &spend); err != nil {
-		return "", err
-	}
-	spent := hist.EarlierCostUSD + spend.USD
-	if max := it.policy.Budget.PerMRUSD; max > 0 && spent >= max {
-		return fmt.Sprintf("budget for this merge request is used up ($%.2f of $%.2f)", spent, max), nil
+	if max := it.policy.Budget.PerRunUSD; max > 0 && spend.USD >= max {
+		return fmt.Sprintf("budget for this run is used up ($%.2f of $%.2f)", spend.USD, max), nil
 	}
 	prompt := roles.Prompt(role)
 	if spec.Prompt != "" {
@@ -296,9 +291,9 @@ func (it *iteration) runContext(mr mrRec, cl classifyRec) string {
 	if cl.Tier != "" {
 		fmt.Fprintf(&b, "- Risk tier: %s (tiers, lowest to highest: %s)\n", cl.Tier, strings.Join(it.policy.Tiers, ", "))
 	}
-	var hist historyRec
-	if ok, _ := it.work.get(fileHistory, &hist); ok {
-		fmt.Fprintf(&b, "- Review round: %d\n", len(hist.Reviewed)+1)
+	var pol policyRec
+	if ok, _ := it.work.get(filePolicy, &pol); ok {
+		fmt.Fprintf(&b, "- Review round: %d\n", pol.FixRoundsUsed+1)
 	}
 	var names []string
 	for _, name := range it.work.names() {

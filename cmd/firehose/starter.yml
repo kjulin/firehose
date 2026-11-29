@@ -51,7 +51,7 @@ ci_timeout: 60m
 
 budget:
   per_call_usd: 5
-  per_mr_usd: 25
+  per_run_usd: 25
 
 escalation:
   mention: [author]

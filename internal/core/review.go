@@ -13,31 +13,23 @@ import (
 	"github.com/kjulin/firehose/internal/workspace"
 )
 
-// review has the reviewer agent review the commit, once: a later run on the
-// same commit finds the review in the work directory, restored from the merge
-// request. The findings become threads, and the review is written down.
+// review has the reviewer agent review the commit. The findings become
+// threads, and the review is written down.
 func (it *iteration) review() *end {
 	ev := it.Events
-	var rev reviewRec
-	if ok, err := it.work.get(fileReview, &rev); err != nil {
-		return it.fail(err)
-	} else if ok {
-		ev.Infof("review", "already reviewed: %s", countBySeverity(rev.Findings))
-		return nil
-	}
 	var mr mrRec
-	var hist historyRec
 	if err := it.work.must(fileMR, &mr); err != nil {
-		return it.fail(err)
-	}
-	if err := it.work.must(fileHistory, &hist); err != nil {
 		return it.fail(err)
 	}
 	patch, _, err := it.work.raw(fileDiff)
 	if err != nil {
 		return it.fail(err)
 	}
-	if err := it.sinceLastReview(mr, hist); err != nil {
+	fixes, err := it.stewardCommits(mr.BaseSHA)
+	if err != nil {
+		return it.fail(err)
+	}
+	if err := it.sinceLastReview(mr, fixes); err != nil {
 		return it.fail(err)
 	}
 
@@ -48,13 +40,13 @@ func (it *iteration) review() *end {
 	} else if esc != "" {
 		return it.needsPerson(esc)
 	}
-	rev = reviewRec{
-		Round: len(hist.Reviewed) + 1, Summary: answer.Summary, Findings: orEmpty(answer.Findings),
-		Base: mr.BaseSHA, Truncated: workspace.Truncated(patch),
+	rev := reviewRec{
+		Round: len(fixes) + 1, Summary: answer.Summary, Findings: orEmpty(answer.Findings),
+		Truncated: workspace.Truncated(patch),
 	}
 	// The review is only written down once its threads exist: if posting
 	// fails, a rerun on this commit must review and post again.
-	if err := it.postFindings(rev.Findings, hist.PostedFindings); err != nil {
+	if err := it.postFindings(rev.Findings); err != nil {
 		return it.fail(err)
 	}
 	if it.DryRun {
@@ -71,44 +63,47 @@ func (it *iteration) review() *end {
 	return it.checkpoint()
 }
 
-// sinceLastReview writes the diff since the closest reviewed ancestor of the
-// head, for a later review round. After a force-push no reviewed commit may
-// be an ancestor; the file is then left out. A commit that was reviewed
-// against another base (the target branch was merged in, or the merge request
-// was retargeted) is no starting point either: the diff from it to head is
-// not the unreviewed part of the merge request. Nor is a commit whose review
-// saw a truncated diff. When the diff since the last review is itself
-// truncated, the file is left out: the reviewer must not take the lines that
-// were cut off for lines it has reviewed.
-func (it *iteration) sinceLastReview(mr mrRec, hist historyRec) error {
-	round := len(hist.Reviewed) + 1
-	last, dist := "", 0
-	for _, r := range hist.Reviewed {
-		if r.Base != mr.BaseSHA || r.Truncated {
-			continue
-		}
-		if n, ok := it.repo.CommitsSince(it.ctx, r.SHA, it.head); ok && (last == "" || n < dist) {
-			last, dist = r.SHA, n
-		}
-	}
-	if last == "" {
+// sinceLastReview writes, for a review after a steward fix, what changed
+// since the commit that the steward fixed: that commit was reviewed, and the
+// review led to the fix. Without a steward fix there is no earlier review to
+// build on, and the whole diff is reviewed as new.
+//
+// The file is left out when it would mislead: when the target branch was
+// merged in since then, so that the diff would hold other people's changes,
+// or when a diff was cut short, so that not everything was or can be seen.
+func (it *iteration) sinceLastReview(mr mrRec, fixes []string) error {
+	if len(fixes) == 0 {
 		return nil
 	}
-	patch, err := it.repo.Patch(it.ctx, last, it.head)
+	ctx, round := it.ctx, len(fixes)+1
+	last, err := it.repo.Resolve(ctx, fixes[0]+"^")
 	if err != nil {
 		return err
 	}
-	if workspace.Truncated(patch) {
-		it.Events.Infof("review", "round %d: the diff since %s is truncated and is left out", round, short(last))
+	if base, err := it.repo.MergeBase(ctx, "refs/heads/"+mr.TargetBranch, last); err != nil || base != mr.BaseSHA {
+		it.Events.Infof("review", "round %d: the base moved since %s was reviewed; the whole diff is reviewed", round, short(last))
 		return nil
 	}
-	it.Events.Infof("review", "round %d: last reviewed at %s, %d commit(s) since", round, short(last), dist)
+	// What the earlier review was given, and what this one would be given.
+	reviewed, err := it.repo.Patch(ctx, mr.BaseSHA, last)
+	if err != nil {
+		return err
+	}
+	patch, err := it.repo.Patch(ctx, last, it.head)
+	if err != nil {
+		return err
+	}
+	if workspace.Truncated(reviewed) || workspace.Truncated(patch) {
+		it.Events.Infof("review", "round %d: a diff is truncated; the whole diff is reviewed", round)
+		return nil
+	}
+	it.Events.Infof("review", "round %d: last reviewed at %s", round, short(last))
 	return it.work.put(fileSince, patch)
 }
 
 // postFindings posts the most severe findings as diff threads. A finding that
 // already has a thread (after a crashed run) is not posted twice.
-func (it *iteration) postFindings(findings []forge.Finding, posted []string) error {
+func (it *iteration) postFindings(findings []forge.Finding) error {
 	fs := sortedFindings(findings)
 	if it.DryRun {
 		for _, f := range fs {
@@ -116,6 +111,13 @@ func (it *iteration) postFindings(findings []forge.Finding, posted []string) err
 		}
 		return nil
 	}
+	// A finding that already has its thread on this commit, from an earlier
+	// run on it, is not posted again.
+	comments, err := it.Forge.ListComments(it.ctx, it.ref)
+	if err != nil {
+		return err
+	}
+	posted := postedFindings(comments, it.self)
 	if len(fs) > maxDiscussionFindings {
 		fs = fs[:maxDiscussionFindings]
 	}
@@ -131,4 +133,21 @@ func (it *iteration) postFindings(findings []forge.Finding, posted []string) err
 		}
 	}
 	return nil
+}
+
+// postedFindings returns the keys of the finding threads firehose has posted.
+func postedFindings(comments []forge.Comment, self string) []string {
+	keys := []string{}
+	for _, c := range comments {
+		if c.Author != self {
+			continue
+		}
+		if i := strings.Index(c.Body, findingPrefix); i >= 0 {
+			key := c.Body[i:]
+			if end := strings.IndexByte(key, ' '); end > 0 {
+				keys = append(keys, key[:end])
+			}
+		}
+	}
+	return keys
 }

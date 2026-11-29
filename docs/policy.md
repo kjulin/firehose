@@ -26,9 +26,11 @@ agents:
     max_approve_tier: medium     # highest tier firehose may approve
     max_merge_tier: low          # highest tier it may also merge
 
-budget: { per_call_usd: 5, per_mr_usd: 25 }
+budget: { per_call_usd: 5, per_run_usd: 25 }
 escalation: { mention: [author] }
 ```
+
+`budget.per_call_usd` caps one agent call. `budget.per_run_usd` caps all agent calls of one run together; a run that reaches it ends as `ESCALATED`. Nothing is carried over between runs: the number of steward fix rounds bounds how many runs a merge request gets.
 
 Facts available to rules:
 
