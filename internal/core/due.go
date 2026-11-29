@@ -24,8 +24,26 @@ import (
 // Not part of it, on purpose: the target branch moving. Every merge would
 // make an iteration due on every other open merge request.
 
+// The conflict state is one of three values. A forge may not know it yet:
+// GitHub computes it again, lazily, whenever either branch moves. "Not known"
+// must not read as "no conflicts", or every merge to the target branch would
+// look like a change on every merge request that has a conflict.
+const conflictsUnknown = "unknown"
+
+func conflicts(cr forge.ChangeRequest) string {
+	if cr.ConflictsUnknown {
+		return conflictsUnknown
+	}
+	return fmt.Sprint(cr.HasConflicts)
+}
+
 // input returns the hash that Input records.
 func input(cr forge.ChangeRequest, comments []forge.Comment, self string) string {
+	return inputWith(cr, comments, self, conflicts(cr))
+}
+
+// inputWith is input with the conflict state given.
+func inputWith(cr forge.ChangeRequest, comments []forge.Comment, self, conflicts string) string {
 	h := sha256.New()
 	field := func(parts ...string) {
 		for _, p := range parts {
@@ -37,7 +55,7 @@ func input(cr forge.ChangeRequest, comments []forge.Comment, self string) string
 	slices.Sort(labels)
 	field(cr.HeadSHA, cr.TargetBranch, cr.Title, cr.Description)
 	field(labels...)
-	field(fmt.Sprint(cr.Draft), fmt.Sprint(cr.HasConflicts))
+	field(fmt.Sprint(cr.Draft), conflicts)
 	for _, c := range comments {
 		if c.System || c.Author == self {
 			continue
@@ -76,8 +94,15 @@ func Check(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool
 	if err != nil {
 		return d, err
 	}
-	d.Input = input(cr, comments, self)
+	// While the conflict state is not known, Input assumes no conflicts, which
+	// is what most merge requests turn out to have: the value the watcher
+	// remembers then stays the same when the forge has worked it out.
+	d.Input = inputWith(cr, comments, self, fmt.Sprint(cr.HasConflicts))
 	st := loadStates(comments, self)[cr.HeadSHA]
+	changed := true
+	if st != nil && st.Input != "" && sameInput(st.Input, cr, comments, self) {
+		changed, d.Input = false, st.Input
+	}
 	switch {
 	case st == nil:
 		d.Due, d.Why = true, "no run on "+short(cr.HeadSHA)+" yet"
@@ -85,11 +110,19 @@ func Check(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool
 		d.Due, d.Why = true, "the last run on "+short(cr.HeadSHA)+" did not finish"
 	case st.Observe && !observe:
 		d.Due, d.Why = true, "the last run only observed"
+	case st.Result == Superseded:
+		// Recorded for a commit that was no longer the head, without what the
+		// run saw. Run starts over when the commit is the head again.
+		d.Due, d.Why = true, short(cr.HeadSHA)+" is the head again"
+	case (st.Result == Approved || st.Result == Merged) && !st.Observe:
+		// Run does nothing more for such a commit and records nothing, so a
+		// change here would stay due on every poll.
+		d.Why = "already " + strings.ToLower(string(st.Result)) + " for this commit"
 	case st.Input == "":
 		// Recorded by a version that did not keep what it saw. Running again
 		// on a guess would cost more than waiting for the next push.
 		d.Why = "already " + strings.ToLower(string(st.Result)) + " (no record of what the run saw)"
-	case st.Input != d.Input:
+	case changed:
 		d.Due, d.Why = true, "the merge request changed since the last run"
 	default:
 		d.Why = "nothing changed since " + string(st.Result)
@@ -106,4 +139,20 @@ func Check(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool
 		}
 	}
 	return d, nil
+}
+
+// sameInput reports whether recorded is the hash of the merge request as it
+// is now. A conflict state that was not known, then or now, is not a
+// difference: only a known state that differs from a known state is.
+func sameInput(recorded string, cr forge.ChangeRequest, comments []forge.Comment, self string) bool {
+	states := []string{conflicts(cr), conflictsUnknown}
+	if cr.ConflictsUnknown {
+		states = []string{"true", "false", conflictsUnknown}
+	}
+	for _, c := range states {
+		if recorded == inputWith(cr, comments, self, c) {
+			return true
+		}
+	}
+	return false
 }

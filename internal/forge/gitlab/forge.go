@@ -83,9 +83,6 @@ func (c *Client) getMR(ctx context.Context, ref forge.ChangeRef) (mergeRequest, 
 	return mr, err
 }
 
-// GetChange fetches the merge request. For a merge request from a fork it
-// also resolves the source project's path, which fails if the token cannot
-// see the fork.
 // ListOpen returns the open merge requests of the project.
 func (c *Client) ListOpen(ctx context.Context, project string) ([]forge.ChangeRef, error) {
 	mrs, err := list[struct {
@@ -101,6 +98,9 @@ func (c *Client) ListOpen(ctx context.Context, project string) ([]forge.ChangeRe
 	return refs, nil
 }
 
+// GetChange fetches the merge request. For a merge request from a fork it
+// also resolves the source project's path, which fails if the token cannot
+// see the fork.
 func (c *Client) GetChange(ctx context.Context, ref forge.ChangeRef) (forge.ChangeRequest, error) {
 	mr, err := c.getMR(ctx, ref)
 	if err != nil {

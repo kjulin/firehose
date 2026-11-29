@@ -122,7 +122,7 @@ Firehose records what each run saw on the merge request itself, so a restarted w
 | Time between polls | `--interval` | `watch.interval` | `1m` |
 | Iterations at once | `--parallel` | `watch.parallel` | `2` |
 
-A run that fails is tried again after 2, 8 and 32 minutes, three times in all, and then left alone until the merge request changes. Stop the watcher with Ctrl-C or SIGTERM; running iterations are stopped with it. `--once` polls a single time and exits, which suits a cron job. `-v` also prints the events of each iteration; the full logs are in the log directory either way.
+A run that fails is tried again after 2 and then 8 minutes, three runs in all, and then left alone until the merge request changes. Stop the watcher with Ctrl-C or SIGTERM; running iterations are stopped with it. `--once` polls a single time, runs everything that is due and exits, which suits a cron job. The watcher keeps failed runs and skipped merge requests in memory only, so with `--once` every invocation looks again at the merge requests firehose skips and tries a failing run again, without a limit. The forge token is read once, when the watcher starts: it must stay valid for as long as the watcher runs. `-v` also prints the events of each iteration; the full logs are in the log directory either way.
 
 The watcher holds the forge token and starts the agents, so run it under an account of its own on a machine you trust, with firehose's own forge identity.
 

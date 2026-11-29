@@ -24,6 +24,7 @@ type fakeOps struct {
 	runs    map[forge.ChangeRef]int
 	checks  int
 	listErr error
+	partial bool // with listErr: the list is still returned, as the incomplete one it is
 	running int
 	peak    int
 	hold    chan struct{} // when set, every run waits for it
@@ -43,6 +44,9 @@ func newOps(n int) *fakeOps {
 func (f *fakeOps) List(context.Context) ([]forge.ChangeRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil && !f.partial {
+		return nil, f.listErr
+	}
 	return append([]forge.ChangeRef(nil), f.open...), f.listErr
 }
 
@@ -317,6 +321,109 @@ func TestListErrorIsLoggedAndTheLoopGoesOn(t *testing.T) {
 	h.pollAndWait()
 	if ops.ran(mr(1)) != 1 {
 		t.Fatal("did not recover")
+	}
+}
+
+// A list that is incomplete is logged, what it has is handled, and nothing
+// is forgotten: a merge request that is missing from it may well be open.
+func TestIncompleteListForgetsNothing(t *testing.T) {
+	ops := newOps(2)
+	skip := func(int) (core.Outcome, error) { return core.Outcome{Result: core.Skipped}, nil }
+	ops.result[mr(1)], ops.result[mr(2)] = skip, skip
+	h := newHarness(ops, Config{})
+	h.pollAndWait()
+	// The repository of the first one cannot be listed for a while.
+	ops.mu.Lock()
+	ops.open, ops.listErr, ops.partial = []forge.ChangeRef{mr(2)}, errors.New("o/q: 502"), true
+	ops.mu.Unlock()
+	h.pollAndWait()
+	if h.logged("could not list merge requests: o/q: 502") != 1 {
+		t.Errorf("log: %q", h.logs)
+	}
+	ops.mu.Lock()
+	ops.open, ops.listErr = []forge.ChangeRef{mr(1), mr(2)}, nil
+	ops.mu.Unlock()
+	h.pollAndWait()
+	if ops.ran(mr(1)) != 1 || ops.ran(mr(2)) != 1 {
+		t.Fatalf("a skipped merge request ran again: %v", ops.runs)
+	}
+	// What an incomplete list does have is handled.
+	ops.set(mr(2), core.Due{Due: true, Why: "no run yet", Head: "h1", Input: "with-label"})
+	ops.mu.Lock()
+	ops.open, ops.listErr = []forge.ChangeRef{mr(2)}, errors.New("o/q: 502")
+	ops.mu.Unlock()
+	h.pollAndWait()
+	if ops.ran(mr(2)) != 2 {
+		t.Fatalf("runs: %v", ops.runs)
+	}
+}
+
+// A merge request that is merged or closed while its iteration runs is gone
+// from the list before the run returns. The end of the run is still logged,
+// and a failure still counted.
+func TestEndIsLoggedWhenTheMergeRequestClosedMeanwhile(t *testing.T) {
+	ops := newOps(2)
+	ops.hold = make(chan struct{})
+	ops.result[mr(1)] = func(int) (core.Outcome, error) { return core.Outcome{Result: core.Merged}, nil }
+	ops.result[mr(2)] = func(int) (core.Outcome, error) { return core.Outcome{}, errors.New("boom") }
+	h := newHarness(ops, Config{})
+	h.poll(context.Background())
+	ops.mu.Lock()
+	ops.open = nil
+	ops.mu.Unlock()
+	h.poll(context.Background())
+	close(ops.hold)
+	h.wg.Wait()
+	if h.logged("o/r!1: MERGED") != 1 || h.logged("o/r!2: run failed (1 of 3): boom") != 1 {
+		t.Fatalf("log: %q", h.logs)
+	}
+	// Once the runs have ended, the next poll forgets both.
+	h.pollAndWait()
+	if len(h.memos) != 0 {
+		t.Fatalf("memos: %v", h.memos)
+	}
+}
+
+// With Once there is no next poll to leave a merge request to: every one
+// that is due runs, within the parallel limit.
+func TestOnceRunsEverythingThatIsDue(t *testing.T) {
+	ops := newOps(7)
+	// The first ones are skipped by firehose, which leaves them due.
+	skip := func(int) (core.Outcome, error) { return core.Outcome{Result: core.Skipped}, nil }
+	ops.result[mr(1)], ops.result[mr(2)], ops.result[mr(3)] = skip, skip, skip
+	if err := Loop(context.Background(), Config{Once: true, Parallel: 2}, ops); err != nil {
+		t.Fatal(err)
+	}
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	for i := 1; i <= 7; i++ {
+		if ops.runs[mr(i)] != 1 {
+			t.Errorf("merge request %d ran %d times", i, ops.runs[mr(i)])
+		}
+	}
+	if ops.peak > 2 {
+		t.Errorf("peak = %d", ops.peak)
+	}
+}
+
+// Waiting for a slot with Once ends when the watcher is stopped.
+func TestOnceStopsWhileWaitingForASlot(t *testing.T) {
+	ops := newOps(3)
+	ops.hold = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Loop(ctx, Config{Once: true, Parallel: 1}, ops) }()
+	for ops.ran(mr(1)) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("loop did not stop")
+	}
+	if n := ops.ran(mr(2)) + ops.ran(mr(3)); n != 0 {
+		t.Fatalf("%d runs started after the stop", n)
 	}
 }
 

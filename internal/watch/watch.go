@@ -20,7 +20,9 @@ import (
 
 // Ops is what the loop needs done. It knows nothing about forges or agents.
 type Ops interface {
-	// List returns the open merge requests to look at.
+	// List returns the open merge requests to look at. When it returns both
+	// merge requests and an error, the list is incomplete: those it has are
+	// still handled.
 	List(ctx context.Context) ([]forge.ChangeRef, error)
 	// Check says whether an iteration is due. It must be cheap.
 	Check(ctx context.Context, ref forge.ChangeRef) (core.Due, error)
@@ -104,12 +106,14 @@ func Loop(ctx context.Context, cfg Config, ops Ops) error {
 
 // poll looks at every open merge request once and starts what is due.
 func (l *loop) poll(ctx context.Context) {
-	refs, err := l.ops.List(ctx)
-	if err != nil {
+	refs, listErr := l.ops.List(ctx)
+	if listErr != nil {
 		if ctx.Err() == nil {
-			l.cfg.Log("could not list merge requests: %v", err)
+			l.cfg.Log("could not list merge requests: %v", listErr)
 		}
-		return
+		if len(refs) == 0 {
+			return
+		}
 	}
 	open := map[forge.ChangeRef]bool{}
 	for _, ref := range refs {
@@ -135,14 +139,37 @@ func (l *loop) poll(ctx context.Context) {
 		select {
 		case l.slots <- struct{}{}:
 		default:
-			continue
+			if !l.cfg.Once {
+				continue
+			}
+			// There is no next poll: wait for a slot, then check again, as
+			// the next poll would have.
+			select {
+			case l.slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			due, err = l.ops.Check(ctx, ref)
+			if err != nil || !due.Due || !l.admit(ref, due) {
+				<-l.slots
+				if err != nil && ctx.Err() == nil {
+					l.cfg.Log("%s: could not check: %v", name(ref), err)
+				}
+				continue
+			}
 		}
 		l.start(ctx, ref, due)
 	}
-	// Forget merge requests that are no longer open.
+	if listErr != nil {
+		// A merge request that is missing from an incomplete list may well
+		// be open.
+		return
+	}
+	// Forget merge requests that are no longer open. One that is running is
+	// kept until its run has ended.
 	l.mu.Lock()
 	for ref := range l.memos {
-		if !open[ref] {
+		if !open[ref] && !l.active[ref] {
 			delete(l.memos, ref)
 		}
 	}
@@ -196,7 +223,10 @@ func (l *loop) start(ctx context.Context, ref forge.ChangeRef, due core.Due) {
 		delete(l.active, ref)
 		m := l.memos[ref]
 		if m == nil || m.head != due.Head || m.input != due.Input {
-			return // the merge request changed meanwhile; the next poll decides
+			// The merge request changed meanwhile and the next poll decides.
+			// The end of the run is logged all the same; what is remembered
+			// about it is not kept.
+			m = &memo{}
 		}
 		switch {
 		case err != nil && ctx.Err() != nil:

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -121,22 +122,18 @@ type watcher struct {
 
 func (w *watcher) List(ctx context.Context) ([]forge.ChangeRef, error) {
 	var all []forge.ChangeRef
-	var firstErr error
+	var errs []error
 	for _, p := range w.projects {
 		refs, err := w.sessions[p].forge.ListOpen(ctx, p)
 		if err != nil {
 			// One repository that cannot be listed does not stop the others.
-			if firstErr == nil {
-				firstErr = fmt.Errorf("%s: %w", p, err)
-			}
+			// The loop logs the error and handles what was listed.
+			errs = append(errs, fmt.Errorf("%s: %w", p, err))
 			continue
 		}
 		all = append(all, refs...)
 	}
-	if len(all) == 0 {
-		return nil, firstErr
-	}
-	return all, nil
+	return all, errors.Join(errs...)
 }
 
 func (w *watcher) Check(ctx context.Context, ref forge.ChangeRef) (core.Due, error) {

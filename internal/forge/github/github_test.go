@@ -183,8 +183,16 @@ func TestGetChange(t *testing.T) {
 
 	g.on("GET "+prAPI, reply(200, `{"state":"closed","merged":true,"mergeable":null,"head":{"sha":"b","repo":{"full_name":"fork/r"}},"base":{"ref":"main"}}`))
 	cr, _ = g.GetChange(ctx, ref)
-	if cr.State != forge.StateMerged || cr.HasConflicts || cr.SourceProject != "fork/r" {
+	if cr.State != forge.StateMerged || cr.HasConflicts || cr.ConflictsUnknown || cr.SourceProject != "fork/r" {
 		t.Errorf("merged fork: %+v", cr)
+	}
+
+	// While GitHub computes whether an open pull request can be merged, it
+	// answers null. That is "not known", not "no conflicts".
+	g.on("GET "+prAPI, reply(200, `{"state":"open","mergeable":null,"head":{"sha":"b"},"base":{"ref":"main"}}`))
+	cr, _ = g.GetChange(ctx, ref)
+	if cr.State != forge.StateOpen || cr.HasConflicts || !cr.ConflictsUnknown {
+		t.Errorf("mergeable null: %+v", cr)
 	}
 }
 

@@ -31,6 +31,9 @@ type ChangeRequest struct {
 	Draft         bool
 	State         State
 	HasConflicts  bool
+	// ConflictsUnknown is set when the forge has not worked out yet whether
+	// there are conflicts. HasConflicts is then false and means nothing.
+	ConflictsUnknown bool
 }
 
 type State string

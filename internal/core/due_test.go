@@ -172,3 +172,94 @@ func TestCheckOtherStates(t *testing.T) {
 		e.wantDue("no run on")
 	})
 }
+
+// Run does nothing more for a commit it approved live, and records nothing.
+// Check must agree, or a change would be due on every poll for good.
+func TestCheckIsNotDueAfterALiveApproval(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Change.Labels = []string{"firehose:no-merge"}
+	e.mustRun(Approved)
+	e.wantNotDue("already approved for this commit")
+	e.forge.AddComment("alice", "Thanks!")
+	e.wantNotDue("already approved for this commit")
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRed, PipelineID: "2"}}
+	e.wantNotDue("already approved for this commit")
+	// What Check says is what Run does.
+	calls := len(e.runner.Calls)
+	e.mustRun(Approved)
+	if len(e.runner.Calls) != calls {
+		t.Fatal("agents ran again after approval")
+	}
+	// A push is a new commit, with no run yet.
+	e.forge.SetHead(movedHead)
+	e.wantDue("no run on " + short(movedHead) + " yet")
+}
+
+// A commit recorded as superseded has no record of what the run saw. When
+// it is the head again, Run starts over on it, so it is due.
+func TestCheckIsDueWhenASupersededCommitIsTheHeadAgain(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
+	e.forge.OnCIStatus = func(n int) {
+		if n == 2 {
+			e.forge.SetHead(movedHead)
+		}
+	}
+	e.mustRun(Superseded)
+	e.forge.OnCIStatus = nil
+	e.forge.SetHead(e.head)
+	e.wantDue(short(e.head) + " is the head again")
+}
+
+// GitHub does not know the conflict state for a while after either branch
+// moved. That is not a change, in either direction; a known state that
+// differs from the known state the run saw is one.
+func TestCheckWhileTheConflictStateIsNotKnown(t *testing.T) {
+	t.Run("the run saw a conflict", func(t *testing.T) {
+		e := escalating(t)
+		e.forge.Change.HasConflicts = true
+		e.mustRun(Escalated)
+		recorded := e.check(false).Input
+		// The target branch moved: the forge computes it again.
+		e.forge.Change.HasConflicts, e.forge.Change.ConflictsUnknown = false, true
+		e.wantNotDue("nothing changed")
+		if got := e.check(false).Input; got != recorded {
+			t.Fatalf("input = %q while not known, want the recorded %q", got, recorded)
+		}
+		e.forge.Change.HasConflicts, e.forge.Change.ConflictsUnknown = true, false
+		e.wantNotDue("nothing changed")
+		// The conflict is gone.
+		e.forge.Change.HasConflicts = false
+		e.wantDue("the merge request changed since the last run")
+	})
+	t.Run("the run did not know", func(t *testing.T) {
+		for _, conflict := range []bool{true, false} {
+			e := escalating(t)
+			e.forge.Change.ConflictsUnknown = true
+			e.mustRun(Escalated)
+			e.wantNotDue("nothing changed")
+			e.forge.Change.HasConflicts, e.forge.Change.ConflictsUnknown = conflict, false
+			e.wantNotDue("nothing changed")
+		}
+	})
+	t.Run("another change still counts", func(t *testing.T) {
+		e := escalating(t)
+		e.forge.Change.HasConflicts = true
+		e.mustRun(Escalated)
+		e.forge.Change.HasConflicts, e.forge.Change.ConflictsUnknown = false, true
+		e.forge.AddComment("alice", "What about the cache?")
+		e.wantDue("the merge request changed since the last run")
+	})
+	// Without a run to compare with, the watcher compares the input with
+	// the one it remembers. It must not move when the state becomes known
+	// and there is no conflict.
+	t.Run("no run yet", func(t *testing.T) {
+		e := escalating(t)
+		e.forge.Change.ConflictsUnknown = true
+		before := e.check(false).Input
+		e.forge.Change.ConflictsUnknown = false
+		if got := e.check(false).Input; got != before {
+			t.Fatalf("input = %q once known, %q before", got, before)
+		}
+	})
+}
