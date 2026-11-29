@@ -461,6 +461,12 @@ func TestCIStatusLeavesOutFirehosesOwnWorkflow(t *testing.T) {
 		{"same file name, run from the pull request's own copy: that is CI", 100, own,
 			[]string{check("firehose", "completed", "failure", "github-actions", 91)},
 			map[int]string{91: `{"path":".github/workflows/firehose.yml","event":"pull_request"}`}, forge.CIRed, 1},
+		{"same file name, run started by a push: that is CI", 100, own,
+			[]string{check("firehose", "completed", "failure", "github-actions", 91)},
+			map[int]string{91: `{"path":".github/workflows/firehose.yml","event":"push"}`}, forge.CIRed, 1},
+		{"same file name, run started by hand on the branch: that is CI", 100, own,
+			[]string{check("firehose", "completed", "failure", "github-actions", 91)},
+			map[int]string{91: `{"path":".github/workflows/firehose.yml","event":"workflow_dispatch"}`}, forge.CIRed, 1},
 		{"a check named firehose from another workflow is CI", 100, own,
 			[]string{check("firehose", "completed", "failure", "github-actions", 7)},
 			map[int]string{7: `{"path":".github/workflows/ci.yml","event":"pull_request"}`}, forge.CIRed, 1},
@@ -502,6 +508,20 @@ func TestCIStatusLeavesOutFirehosesOwnWorkflow(t *testing.T) {
 				t.Errorf("%d workflow run lookups, want %d", n, tt.lookups)
 			}
 		})
+	}
+
+	// A sibling job in firehose's own workflow run is not silently left out
+	// with it: firehose cannot tell the two apart, so it reports an error.
+	sib := newGH(t)
+	sib.OwnRunID, sib.OwnWorkflow = 100, own
+	sib.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[`+
+		check("lint", "completed", "success", "github-actions", 7)+","+
+		check("firehose", "in_progress", "", "github-actions", 100)+","+
+		check("tests", "completed", "failure", "github-actions", 100)+`]}`))
+	sib.on("GET "+repo+"/commits/"+sha+"/status", reply(200, `{"statuses":[]}`))
+	sib.on("GET "+repo+"/actions/runs/7", reply(200, `{"path":".github/workflows/ci.yml","event":"pull_request"}`))
+	if st, err := sib.CIStatus(ctx, ref, sha); err == nil || !strings.Contains(err.Error(), "must have no other job") {
+		t.Errorf("sibling job in the own run: state %s, err = %v", st.State, err)
 	}
 
 	// If a run cannot be read, firehose does not guess that it is its own.

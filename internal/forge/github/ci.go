@@ -141,46 +141,74 @@ var actionsRunRE = regexp.MustCompile(`/actions/runs/(\d+)(?:/|$)`)
 // too, or a cancelled one would count as failed CI for good.
 //
 // A check is firehose's own only if it belongs to the workflow run firehose
-// is in, or to another run of the same workflow file that was not started by
-// a "pull_request" event. Runs started by that event use the workflow file
-// from the pull request, so its author decides what they do, and a failing
-// job could be hidden in a file of the same name. The name of a check is
-// never what decides.
+// is in, or to another run of the same workflow file that was started by a
+// "pull_request_target" event. Runs started by that event take the workflow
+// file from the base branch. Most other events ("pull_request", "push",
+// "workflow_dispatch", "merge_group", ...) take it from the head commit, so
+// the author of the pull request decides what they do, and a failing job
+// could be hidden in a file of the same name. The name of a check is never
+// what decides.
+//
+// The workflow run firehose is in must have no other job: firehose cannot
+// tell its own job from a sibling, and leaving out the whole run would hide
+// a failing or unfinished sibling. So more than one check in that run is an
+// error.
 func (c *Client) withoutOwnRuns(ctx context.Context, project string, runs []checkRun) ([]checkRun, error) {
 	if c.OwnRunID == 0 {
 		return runs, nil
 	}
-	var out []checkRun
+	var out, own []checkRun
 	for _, r := range runs {
-		own, err := c.ownRun(ctx, project, r)
+		id, ok := actionsRunID(r)
+		if !ok {
+			out = append(out, r)
+			continue
+		}
+		if id == c.OwnRunID {
+			own = append(own, r)
+			continue
+		}
+		same, err := c.ownWorkflowRun(ctx, project, id)
 		if err != nil {
 			return nil, err
 		}
-		if !own {
+		if !same {
 			out = append(out, r)
 		}
+	}
+	if len(own) > 1 {
+		names := make([]string, len(own))
+		for i, r := range own {
+			names[i] = r.Name
+		}
+		return nil, fmt.Errorf("github: firehose's own workflow run %d has %d checks (%s) and firehose cannot tell which is its own: the workflow that runs firehose must have no other job", c.OwnRunID, len(own), strings.Join(names, ", "))
 	}
 	return out, nil
 }
 
-func (c *Client) ownRun(ctx context.Context, project string, r checkRun) (bool, error) {
+// actionsRunID is the ID of the GitHub Actions workflow run a check belongs
+// to; false for a check that is not a GitHub Actions job.
+func actionsRunID(r checkRun) (int64, bool) {
 	if r.App == nil || r.App.Slug != "github-actions" {
-		return false, nil
+		return 0, false
 	}
 	m := actionsRunRE.FindStringSubmatch(r.DetailsURL)
 	if m == nil {
 		m = actionsRunRE.FindStringSubmatch(r.HTMLURL)
 	}
 	if m == nil {
-		return false, nil
+		return 0, false
 	}
 	id, err := strconv.ParseInt(m[1], 10, 64)
 	if err != nil {
-		return false, nil
+		return 0, false
 	}
-	if id == c.OwnRunID {
-		return true, nil
-	}
+	return id, true
+}
+
+// ownWorkflowRun reports whether the workflow run id, which is not the run
+// firehose is in, is another run of firehose's own workflow.
+func (c *Client) ownWorkflowRun(ctx context.Context, project string, id int64) (bool, error) {
 	if c.OwnWorkflow == "" {
 		return false, nil
 	}
@@ -188,8 +216,8 @@ func (c *Client) ownRun(ctx context.Context, project string, r checkRun) (bool, 
 	wr, known := c.workflow[id]
 	c.mu.Unlock()
 	if !known {
-		if _, err := c.do(ctx, http.MethodGet, repoPath(project)+"/actions/runs/"+m[1], nil, nil, &wr); err != nil {
-			return false, fmt.Errorf("github: reading workflow run %s to tell firehose's own checks from CI (the token needs read access to Actions): %w", m[1], err)
+		if _, err := c.do(ctx, http.MethodGet, repoPath(project)+"/actions/runs/"+strconv.FormatInt(id, 10), nil, nil, &wr); err != nil {
+			return false, fmt.Errorf("github: reading workflow run %d to tell firehose's own checks from CI (the token needs read access to Actions): %w", id, err)
 		}
 		c.mu.Lock()
 		if c.workflow == nil {
@@ -199,7 +227,7 @@ func (c *Client) ownRun(ctx context.Context, project string, r checkRun) (bool, 
 		c.mu.Unlock()
 	}
 	path, _, _ := strings.Cut(wr.Path, "@")
-	return path == c.OwnWorkflow && wr.Event != "pull_request", nil
+	return path == c.OwnWorkflow && wr.Event == "pull_request_target", nil
 }
 
 // maxStatusDescription is the longest description GitHub accepts.

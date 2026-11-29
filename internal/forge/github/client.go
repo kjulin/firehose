@@ -46,7 +46,8 @@ type Client struct {
 	// OwnRunID and OwnWorkflow say that firehose itself runs as a GitHub
 	// Actions job: the ID of its workflow run, and the path of its workflow
 	// file, such as ".github/workflows/firehose.yml". CIStatus leaves out the
-	// checks of that run and of other runs of that workflow; see ownRun.
+	// checks of that run and of other runs of that workflow; see
+	// withoutOwnRuns. Set them only for the repository the job runs in.
 	OwnRunID    int64
 	OwnWorkflow string
 
