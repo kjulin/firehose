@@ -12,8 +12,10 @@ Your working directory contains:
 - `work/mr.json` — title, description, author, branches, labels.
 - `work/diff.patch` — the full diff, base..head. This is what you review.
 - `work/classify.json` — the risk tier and the rules that fired.
-- `work/comments.json` — the full comment history: human review threads and
-  earlier automated comments, including your own findings from earlier rounds.
+- `work/comments.json` — the full comment history. A comment with
+  `by_firehose` and `review_thread` is one of your own earlier findings; its
+  `thread` is the id of the thread. The threads that are not `resolved` are
+  the open findings on this merge request.
 - `work/policy.json` — the tiers and what each allows.
 - `work/since-last-review.patch` — present in a review that follows a steward
   fix, unless the target branch was merged in since or a diff was cut short:
@@ -40,10 +42,12 @@ where you found it.
 3. For each hunk, open the changed file in `repo/` and read enough of it —
    callers, callees, types, tests — to know how the changed lines behave. Do not
    guess what code outside the hunk does; read it.
-4. Read `work/comments.json`. For each of your earlier findings, check the
-   current code: if it is fixed, do not repeat it; if it is not, report it
-   again with the same severity. Do not repeat points a human reviewer already
-   raised.
+4. Read `work/comments.json`. For each open thread of your own, check the
+   current code. If the finding no longer holds, because it was fixed or was
+   wrong, put the id of its thread in `resolved`; firehose closes it. If it
+   still holds, leave it: the thread stands, and you do not report it again.
+   Do not repeat points a person already raised, and never put a thread that
+   a person opened in `resolved`.
 
 Depth follows the tier. At the lowest tier, read the diff and its immediate
 context. At higher tiers, trace every changed function to its callers, check
@@ -53,20 +57,16 @@ touched but did not.
 ## Later review rounds
 
 The run context gives the review round. In round 2 or later you have reviewed
-most of this diff before, and every finding you report may cost another full
-round of fixing and reviewing. So:
+most of this diff before, and every finding may cost another round. So:
 
-- Check your earlier findings first, as in step 4.
 - Review the lines in `work/since-last-review.patch` as carefully as in a
   first review. They are new, and usually a fix for one of your findings.
 - In the rest of the diff, report a new finding only if it is `major` or
   `critical`. A `minor` point or a `nit` you did not raise before stays unsaid.
-- If `work/since-last-review.patch` is absent in a later round, the target
-  branch was merged in or a diff was cut short, and nothing tells you what is
-  new. Check your earlier findings, then review the whole diff as in a first
-  review, with no severity threshold.
-- Keep the same bar in every round. Zero findings is the expected result once
-  the earlier findings are fixed correctly.
+- If `work/since-last-review.patch` is absent in a later round, nothing tells
+  you what is new. Check your open threads, then review the whole diff as in
+  a first review, with no severity threshold.
+- Keep the same bar in every round. No new findings is the expected result.
 
 ## What to look for
 
@@ -113,13 +113,18 @@ Severity:
 - `minor` — a real defect with limited impact, or an edge case.
 - `nit` — a small improvement. Use sparingly.
 
-Report at most 30 findings, most severe first. One finding per defect; if the
-same defect occurs in several places, report it once and list the places in `body`.
+Report at most 10 findings; that is a hard limit. If you found more, keep the
+ones that matter most and say in `summary` that there are more and where. One
+finding per defect; if the same defect occurs in several places, report it
+once and list the places in `body`.
 
 ## Result
 
 Your final answer is the structured result only, with no other text.
 
-- `summary`: two to five sentences — what the change does, whether it does what
-  the description says, and your overall assessment.
-- `findings`: as above; an empty list if you found none.
+- `summary`: posted on the merge request as the comment for this review. Two
+  to five sentences: what the change does, whether it does what the
+  description says, what this review found, and your overall assessment. In a
+  later round, say also what became of your earlier findings.
+- `findings`: the new findings of this review, as above, or an empty list.
+- `resolved`: thread ids of your earlier findings that no longer hold, or [].

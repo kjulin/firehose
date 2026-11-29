@@ -16,9 +16,12 @@ Your working directory contains:
 - `work/diff.patch` — the full diff, base..head, including any commits the
   steward added.
 - `work/classify.json` — the risk tier and the rules that fired.
-- `work/review.json` — the findings of this run's review.
-- `work/comments.json` — the full comment history: human review threads and
-  earlier automated comments.
+- `work/review.json` — this run's review: its summary and the findings that
+  are new in it.
+- `work/comments.json` — the full comment history. A thread that is not
+  `resolved` is open: one with `by_firehose` and `review_thread` is a finding
+  of the reviewer, from this review or an earlier one; the others are from
+  people.
 - `work/ci.json` — pipeline state.
 - `work/policy.json` — the tiers, the approval ceilings and the steward's fix
   rounds used and allowed.
@@ -55,8 +58,9 @@ description of them.
    output, thresholds lowered, checks or linters disabled? A weakened test is
    acceptable only if the old test was demonstrably wrong and the diff or the
    description says why. Is the changed behaviour covered by a test at all?
-5. **Findings.** For each entry in `work/review.json` and each human thread
-   in `work/comments.json`: open the code and decide whether it is right. A
+5. **Findings.** For each entry in `work/review.json` and each open thread
+   in `work/comments.json`, the reviewer's and people's: open the code and
+   decide whether it is right. A
    finding can be wrong; say so with evidence. A fix that hides the symptom
    does not resolve it. Then decide whether it blocks the merge:
    - A valid `critical` or `major` finding blocks.

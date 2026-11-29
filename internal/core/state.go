@@ -18,13 +18,14 @@ import (
 // Only comments authored by the bot identity are ever read as state.
 
 const (
-	markerPrefix  = "firehose:v1:"
-	statusPrefix  = markerPrefix + "status:"
-	findingPrefix = markerPrefix + "finding:"
-	escalatePfx   = markerPrefix + "escalation:"
+	markerPrefix = "firehose:v1:"
+	statusPrefix = markerPrefix + "status:"
+	reviewPrefix = markerPrefix + "review:"
+	escalatePfx  = markerPrefix + "escalation:"
 )
 
 func statusKey(sha string) string     { return statusPrefix + sha }
+func reviewKey(sha string) string     { return reviewPrefix + sha }
 func escalationKey(sha string) string { return escalatePfx + sha }
 
 // RuleHit is one fired classifier rule.
@@ -39,8 +40,9 @@ type AgentPass struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
+// Review is what the status keeps of a review: the new findings, for the
+// count. The review itself is its own comment and its threads.
 type Review struct {
-	Summary  string          `json:"summary,omitempty"`
 	Findings []forge.Finding `json:"findings"`
 }
 
@@ -146,12 +148,7 @@ func (s *State) render() string {
 		v.AgentTier, v.AgentReason = s.AgentPass.Tier, s.AgentPass.Reasons
 	}
 	if s.Review != nil {
-		v.Reviewed, v.ReviewCount, v.ReviewSummary = true, countBySeverity(s.Review.Findings), s.Review.Summary
-		if len(s.Review.Findings) > maxDiscussionFindings {
-			for _, f := range sortedFindings(s.Review.Findings)[maxDiscussionFindings:] {
-				v.Unposted = append(v.Unposted, fmt.Sprintf("**%s** `%s:%d` %s", f.Severity, f.File, f.Line, f.Title))
-			}
-		}
+		v.Reviewed, v.ReviewCount = true, countBySeverity(s.Review.Findings)
 	}
 	if s.Steward != nil {
 		v.StewardMove, v.StewardPushed, v.StewardSummary = s.Steward.Move, short(s.Steward.Pushed), s.Steward.Summary
@@ -162,8 +159,6 @@ func (s *State) render() string {
 	// Agent-written text must not be able to open an HTML comment.
 	return strings.ReplaceAll(render.StatusComment(v), "<!--", "&lt;!--") + s.marker()
 }
-
-const maxDiscussionFindings = 10
 
 var severityRank = map[string]int{"critical": 0, "major": 1, "minor": 2, "nit": 3}
 

@@ -761,3 +761,24 @@ func TestSelfIsCached(t *testing.T) {
 		t.Error("Self was not cached")
 	}
 }
+
+func TestResolveThread(t *testing.T) {
+	g := newGH(t)
+	g.on("POST /api/graphql", reply(200, `{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}`))
+	if err := g.ResolveThread(ctx, ref, "PRRT_abc"); err != nil {
+		t.Fatal(err)
+	}
+	body := g.bodies["POST /api/graphql"]
+	if q, _ := body["query"].(string); !strings.Contains(q, "resolveReviewThread") {
+		t.Errorf("query = %q", q)
+	}
+	if vars, _ := body["variables"].(map[string]any); vars["id"] != "PRRT_abc" {
+		t.Errorf("variables = %v", body["variables"])
+	}
+
+	g = newGH(t)
+	g.on("POST /api/graphql", reply(200, `{"errors":[{"message":"Could not resolve to a node"}]}`))
+	if err := g.ResolveThread(ctx, ref, "nope"); err == nil || !strings.Contains(err.Error(), "Could not resolve") {
+		t.Errorf("err = %v", err)
+	}
+}

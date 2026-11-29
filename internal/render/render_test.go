@@ -33,8 +33,7 @@ func full() Status {
 		Tier:      "high",
 		Rules:     []Rule{{"core", "high", "Touches the gate"}, {"default", "low", ""}},
 		AgentTier: "high", AgentReason: []string{"touches auth"},
-		Reviewed: true, ReviewCount: "2 findings (1 major, 1 nit)", ReviewSummary: long,
-		Unposted:    []string{"**nit** `a.go:3` Typo"},
+		Reviewed: true, ReviewCount: "2 findings (1 major, 1 nit)",
 		StewardMove: "escalate", StewardSummary: long,
 		ApproverVerdict: "reject", ApproverReasons: []string{long, "second reason"},
 	}
@@ -51,13 +50,12 @@ func TestStatusCommentIsShortWhateverTheAgentsWrote(t *testing.T) {
 	}
 	// Nothing is lost: it is folded.
 	for _, s := range []string{"<summary>Why tier high</summary>", "rule `core` → high: Touches the gate", "agent pass → high: touches auth",
-		"<summary>Review</summary>", "Findings not posted as threads", "`a.go:3` Typo",
 		"<summary>Steward</summary>", "<summary>Approver</summary>", "- second reason"} {
 		if !strings.Contains(body, s) {
 			t.Errorf("missing %q", s)
 		}
 	}
-	if open, closed := strings.Count(body, "<details>"), strings.Count(body, "</details>"); open != 4 || closed != 4 {
+	if open, closed := strings.Count(body, "<details>"), strings.Count(body, "</details>"); open != 3 || closed != 3 {
 		t.Errorf("%d sections opened, %d closed", open, closed)
 	}
 }
@@ -118,11 +116,11 @@ func TestAgentTextCannotBreakOutOfASection(t *testing.T) {
 		if vis := visible(body); strings.Contains(vis, "APPROVED BY A HUMAN") {
 			t.Errorf("%q: visible part:\n%s", tag, vis)
 		}
-		// Only firehose's own four sections are left as tags.
+		// Only firehose's own three sections are left as tags.
 		low := strings.ToLower(body)
 		for _, part := range []string{"<details", "</details", "<summary", "</summary"} {
-			if n := strings.Count(low, part); n != 4 {
-				t.Errorf("%q: %d of %q, want 4", tag, n, part)
+			if n := strings.Count(low, part); n != 3 {
+				t.Errorf("%q: %d of %q, want 3", tag, n, part)
 			}
 		}
 	}
@@ -189,5 +187,16 @@ func TestUnclosedCodeBlockIsClosed(t *testing.T) {
 	steward := body[strings.Index(body, "<summary>Steward</summary>"):]
 	if strings.Count(steward, "```") != 2 || !strings.Contains(steward, "```\n\n</details>") {
 		t.Errorf("steward section:\n%s", steward)
+	}
+}
+
+func TestReviewComment(t *testing.T) {
+	got := ReviewComment(Review{SHA: "abc12345", Summary: "It adds a cache.\n```\nopen block", Count: "2 findings (1 major, 1 nit)", Resolved: 1})
+	want := "### Firehose review · `abc12345`\n\nIt adds a cache.\n```\nopen block\n```\n\nNew in this review: 2 findings (1 major, 1 nit) · 1 earlier finding(s) resolved\n\n"
+	if got != want {
+		t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+	}
+	if got := ReviewComment(Review{SHA: "abc12345", Count: "no findings"}); got != "### Firehose review · `abc12345`\n\nNew in this review: no findings\n\n" {
+		t.Fatalf("got %q", got)
 	}
 }

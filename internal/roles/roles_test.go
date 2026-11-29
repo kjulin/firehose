@@ -51,13 +51,14 @@ func TestValidate(t *testing.T) {
 			[]string{`{"tier":"low"}`, `{"tier":"","reasons":[]}`, `{"tier":"low","reasons":[""]}`,
 				`{"tier":"low","reasons":[],"extra":1}`, `{"tier":1,"reasons":[]}`, `not json`}},
 		{runner.RoleReviewer,
-			[]string{`{"summary":"fine","findings":[]}`, `{"summary":"s","findings":[` + finding + `]}`},
-			[]string{`{"summary":"s"}`, `{"summary":"","findings":[]}`,
-				`{"summary":"s","findings":[{"file":"a.go","line":3,"severity":"blocker","title":"t","body":"b"}]}`,
-				`{"summary":"s","findings":[{"file":"a.go","line":0,"severity":"nit","title":"t","body":"b"}]}`,
-				`{"summary":"s","findings":[{"file":"a.go","severity":"nit","title":"t","body":"b"}]}`,
-				`{"summary":"s","findings":[{"file":"a.go","line":1,"severity":"nit","title":"t","body":"b","fix":"x"}]}`,
-				`{"summary":"s","findings":[` + strings.TrimSuffix(strings.Repeat(finding+",", 31), ",") + `]}`}},
+			[]string{`{"summary":"fine","findings":[],"resolved":[]}`, `{"summary":"s","findings":[` + finding + `],"resolved":["t1"]}`},
+			[]string{`{"summary":"s"}`, `{"summary":"","findings":[],"resolved":[]}`, `{"summary":"s","findings":[]}`,
+				`{"summary":"s","findings":[],"resolved":[""]}`,
+				`{"summary":"s","findings":[{"file":"a.go","line":3,"severity":"blocker","title":"t","body":"b"}],"resolved":[]}`,
+				`{"summary":"s","findings":[{"file":"a.go","line":0,"severity":"nit","title":"t","body":"b"}],"resolved":[]}`,
+				`{"summary":"s","findings":[{"file":"a.go","severity":"nit","title":"t","body":"b"}],"resolved":[]}`,
+				`{"summary":"s","findings":[{"file":"a.go","line":1,"severity":"nit","title":"t","body":"b","fix":"x"}],"resolved":[]}`,
+				`{"summary":"s","findings":[` + strings.TrimSuffix(strings.Repeat(finding+",", 11), ",") + `],"resolved":[]}`}},
 		{runner.RoleSteward,
 			[]string{`{"move":"fix","summary":"s","commit_message":"Fix x\n\nBody"}`,
 				`{"move":"escalate","summary":"s","commit_message":""}`},
@@ -106,7 +107,7 @@ func TestClassifierSchema(t *testing.T) {
 }
 
 func TestDecode(t *testing.T) {
-	in := ReviewResult{Summary: "s", Findings: []forge.Finding{{File: "a.go", Line: 7, Severity: "minor", Title: "t", Body: "b"}}}
+	in := ReviewResult{Summary: "s", Resolved: []string{}, Findings: []forge.Finding{{File: "a.go", Line: 7, Severity: "minor", Title: "t", Body: "b"}}}
 	raw, _ := json.Marshal(in)
 	out, err := Decode[ReviewResult](runner.RoleReviewer, raw)
 	if err != nil {

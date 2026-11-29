@@ -14,9 +14,12 @@ Your working directory contains:
 - `work/mr.json` — title, description, author, branches, labels, `switched_off_by_people`.
 - `work/diff.patch` — the full diff, base..head.
 - `work/classify.json` — the risk tier and the rules that fired.
-- `work/review.json` — the findings of this run's review.
-- `work/comments.json` — the full comment history: human review threads, with
-  their resolved state, and earlier automated comments.
+- `work/review.json` — this run's review: its summary and the findings that
+  are new in it.
+- `work/comments.json` — the full comment history. A thread that is not
+  `resolved` is open: one with `by_firehose` and `review_thread` is a finding
+  of the reviewer, from this review or an earlier one; the others are from
+  people.
 - `work/ci.json` — pipeline state and the tails of failed job logs.
 - `work/policy.json` — the paths you may and may not change, the fix rounds
   used and remaining, and the approval ceilings.
@@ -59,7 +62,7 @@ What has to be fixed:
 - failed CI;
 - every valid unresolved thread from a person;
 - when `work/approver.json` is absent, every valid `critical` or `major`
-  finding in `work/review.json`. The approver has not judged the findings
+  finding in `work/review.json` or in an open thread of the reviewer. The approver has not judged the findings
   yet, and it would send these back to you.
 
 Then choose:

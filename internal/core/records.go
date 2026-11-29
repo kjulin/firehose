@@ -118,12 +118,13 @@ type policyRec struct {
 	ApprovalNeedsGreen bool     `json:"approval_requires_green_ci"`
 }
 
-// reviewRec is the review of this commit.
+// reviewRec is one review: what it found that is new, and which earlier
+// findings no longer hold. Earlier findings that still hold are not repeated
+// here; they are the open threads in the comments.
 type reviewRec struct {
-	Round     int             `json:"round"` // 1 for the first review of the merge request
-	Summary   string          `json:"summary"`
-	Findings  []forge.Finding `json:"findings"`
-	Truncated bool            `json:"truncated,omitempty"` // the review saw a diff that was cut short
+	Summary  string          `json:"summary"`
+	Findings []forge.Finding `json:"findings"`
+	Resolved []string        `json:"resolved_threads"`
 }
 
 // ciRec is the state of CI on the head commit.

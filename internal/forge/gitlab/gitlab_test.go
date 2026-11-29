@@ -615,3 +615,18 @@ func TestTokenNeverInErrors(t *testing.T) {
 		t.Errorf("APIError = %+v", ae)
 	}
 }
+
+func TestResolveThread(t *testing.T) {
+	g := newGL(t)
+	var resolved string
+	g.on("PUT "+mrAPI+"/discussions/d%2F1", func(w http.ResponseWriter, r *http.Request) {
+		resolved = r.URL.Query().Get("resolved")
+		w.Write([]byte(`{}`))
+	})
+	if err := g.ResolveThread(ctx, ref, "d/1"); err != nil {
+		t.Fatal(err)
+	}
+	if resolved != "true" {
+		t.Errorf("resolved = %q", resolved)
+	}
+}

@@ -29,7 +29,8 @@ type ClassifierResult struct {
 // ReviewResult is the reviewer's answer.
 type ReviewResult struct {
 	Summary  string          `json:"summary"`
-	Findings []forge.Finding `json:"findings"`
+	Findings []forge.Finding `json:"findings"` // new in this review, at most ten
+	Resolved []string        `json:"resolved"` // threads of earlier findings that no longer hold
 }
 
 // StewardResult is the steward's answer. Move is fix or escalate.

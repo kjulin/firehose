@@ -286,6 +286,14 @@ func (c *Client) UpsertComment(ctx context.Context, ref forge.ChangeRef, key, bo
 	return err
 }
 
+// ResolveThread implements forge.Forge. threadID is the node id of a review
+// thread, as ListComments returns it.
+func (c *Client) ResolveThread(ctx context.Context, _ forge.ChangeRef, threadID string) error {
+	const q = `mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }`
+	var out struct{}
+	return c.gql(ctx, q, map[string]any{"id": threadID}, &out)
+}
+
 // PostFinding posts body as a review comment on the new side of f.File at
 // f.Line. It refuses (wrapping forge.ErrSHAMismatch) when sha is no longer
 // the head of the pull request. When the finding has no position or GitHub

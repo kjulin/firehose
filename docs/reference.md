@@ -18,7 +18,8 @@
 
 - **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI. When firehose runs as a GitHub Actions job on a pull request of the same repository, it also leaves out the check of its own workflow run, and those of other runs of that workflow file started by `pull_request_target`, so that it does not wait for itself. The workflow that runs firehose must have no other job: firehose cannot tell a sibling job from its own, and stops with an error instead of ignoring it.
 - **In one comment per commit:** the result, the reason and a line of facts, with the details folded.
-- **In review threads:** one per finding.
+- **In review threads:** one per finding. A later review resolves the threads of its own findings that no longer hold; it never resolves a thread a person opened.
+- **In one comment per commit for the review:** the reviewer's summary and how many findings are new.
 
 ## Controlling one merge request
 
@@ -62,7 +63,7 @@ Each iteration works in a private directory that is removed afterwards. `firehos
 | In it | Content |
 |---|---|
 | `repo/` | The checkout of the head commit. The only place the steward can write. |
-| `work/` | One file per stage, written by firehose: `mr.json`, `comments.json`, `diff.patch`, `classify.json`, `policy.json`, `review.json`, `ci.json`, `steward.json`, `approver.json`, `spend.json`. |
+| `work/` | One file per stage, written by firehose: `mr.json`, `comments.json`, `diff.patch`, `since-last-review.patch`, `classify.json`, `policy.json`, `review.json`, `ci.json`, `steward.json`, `approver.json`, `spend.json`. |
 
 The stages of an iteration pass their results on through `work/`, and the agents read the same files. So the directory shows how far a run got and what each stage concluded. The state on the merge request is these files, stored at the end of a run. Firehose checks that the files are what it wrote before it reads them back, and stops the run if one was changed.
 

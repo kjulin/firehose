@@ -108,7 +108,7 @@ func newEnv(t *testing.T, edit func(dir string)) *env {
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "1"}}
 
 	e.runner = &fakerunner.Runner{Script: map[runner.Role][]fakerunner.Response{
-		runner.RoleReviewer: {{Output: map[string]any{"summary": "fine", "findings": []any{}}}},
+		runner.RoleReviewer: {{Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}}}},
 		runner.RoleSteward:  {{Output: map[string]any{"move": "escalate", "summary": "cannot fix it", "commit_message": ""}}},
 		runner.RoleApprover: {{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false}}},
 	}}
@@ -227,7 +227,7 @@ func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
 	e := newEnv(t, nil)
 	var prompts, since []string
 	look := fakerunner.Response{
-		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}},
 		Do: func(task runner.Task) error {
 			prompts = append(prompts, task.Prompt)
 			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "since-last-review.patch"))
@@ -266,7 +266,7 @@ func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
 func lookingReviewer(e *env, n int) (prompts, since *[]string) {
 	prompts, since = new([]string), new([]string)
 	look := fakerunner.Response{
-		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}},
 		Do: func(task runner.Task) error {
 			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "since-last-review.patch"))
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -658,7 +658,7 @@ func TestApproveRefusedWhenHeadMovesAtTheLastMoment(t *testing.T) {
 func TestSupersededWhilePostingFindings(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
-		Output: map[string]any{"summary": "one issue", "findings": []any{
+		Output: map[string]any{"resolved": []string{}, "summary": "one issue", "findings": []any{
 			map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
 		}},
 		Do: func(runner.Task) error { e.forge.SetHead(movedHead); return nil },
@@ -675,7 +675,7 @@ func TestSupersededWhilePostingFindings(t *testing.T) {
 	// review must not count as done.
 	e.forge.SetHead(e.head)
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
-		Output: map[string]any{"summary": "one issue", "findings": []any{
+		Output: map[string]any{"resolved": []string{}, "summary": "one issue", "findings": []any{
 			map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
 		}},
 	}}
@@ -692,7 +692,7 @@ func TestSupersededWhilePostingFindings(t *testing.T) {
 func TestSupersededRunSavesItsState(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
-		Output: map[string]any{"summary": "fine", "findings": []any{}},
+		Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}},
 		Usage:  runner.Usage{CostUSD: 0.5},
 	}}
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
@@ -706,8 +706,14 @@ func TestSupersededRunSavesItsState(t *testing.T) {
 	if st == nil || !st.Superseded || st.CostUSD != 0.5 || st.Result != Superseded {
 		t.Fatalf("state = %+v", st)
 	}
-	if body := e.forge.Comments[0].Body; !strings.Contains(body, "superseded by a newer commit") || strings.Contains(body, "In progress") {
-		t.Fatalf("status comment:\n%s", body)
+	var status string
+	for _, c := range e.forge.Comments {
+		if strings.Contains(c.Body, statusKey(e.head)) {
+			status = c.Body
+		}
+	}
+	if !strings.Contains(status, "superseded by a newer commit") || strings.Contains(status, "In progress") {
+		t.Fatalf("status comment:\n%s", status)
 	}
 }
 
@@ -1230,13 +1236,23 @@ func TestAgentErrorEscalates(t *testing.T) {
 	}
 }
 
-// Run takes no result over from an earlier run on the same commit. A finding
-// it already posted is not posted a second time.
+// Run takes no result over from an earlier run on the same commit. Not
+// reporting a finding twice is the reviewer's job: it finds its thread in
+// the comments. The comment of the review is replaced, not added to.
 func TestASecondRunOnTheSameCommitIsFresh(t *testing.T) {
 	e := newEnv(t, nil)
-	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"summary": "one issue", "findings": []any{
-		map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
-	}}}}
+	var sawThread bool
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{
+		{Output: map[string]any{"resolved": []string{}, "summary": "one issue", "findings": []any{
+			map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
+		}}},
+		{Output: map[string]any{"resolved": []string{}, "summary": "still one issue", "findings": []any{}},
+			Do: func(task runner.Task) error {
+				b, err := os.ReadFile(filepath.Join(task.Dir, "work", "comments.json"))
+				sawThread = strings.Contains(string(b), "major: Wrong") && strings.Contains(string(b), `"by_firehose": true`)
+				return err
+			}},
+	}
 	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{rejection} // in both runs
 	e.mustRun(Escalated)
@@ -1244,8 +1260,49 @@ func TestASecondRunOnTheSameCommitIsFresh(t *testing.T) {
 	if e.calls(runner.RoleReviewer) != 2 || e.calls(runner.RoleApprover) != 2 || e.calls(runner.RoleSteward) != 2 {
 		t.Fatalf("reviewer %d, approver %d, steward %d", e.calls(runner.RoleReviewer), e.calls(runner.RoleApprover), e.calls(runner.RoleSteward))
 	}
-	if len(e.forge.Findings) != 1 {
-		t.Fatalf("findings posted %d times", len(e.forge.Findings))
+	if !sawThread || len(e.forge.Findings) != 1 {
+		t.Fatalf("second review saw its thread: %v; findings posted %d times", sawThread, len(e.forge.Findings))
+	}
+	var reviews []string
+	for _, c := range e.forge.Comments {
+		if strings.Contains(c.Body, reviewKey(e.head)) {
+			reviews = append(reviews, c.Body)
+		}
+	}
+	if len(reviews) != 1 || !strings.Contains(reviews[0], "still one issue") || !strings.Contains(reviews[0], "New in this review: no findings") {
+		t.Fatalf("review comments: %q", reviews)
+	}
+}
+
+// A review closes the threads of its own earlier findings that no longer
+// hold. It cannot close a thread that a person opened.
+func TestReviewResolvesItsOwnEarlierThreads(t *testing.T) {
+	e := newEnv(t, nil)
+	mine := e.forge.AddThread(e.forge.SelfName, "**major: Wrong**\n\nIt is wrong.", false)
+	theirs := e.forge.AddThread("bob", "please rename this", false)
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{
+		"summary": "the earlier finding is fixed", "findings": []any{}, "resolved": []string{mine.ThreadID, theirs.ThreadID, "no-such-thread"},
+	}}}
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
+	e.mustRun(Escalated) // bob's thread is still open
+	for _, c := range e.forge.Comments {
+		switch c.ThreadID {
+		case mine.ThreadID:
+			if !c.Resolved {
+				t.Error("firehose's own thread was not resolved")
+			}
+		case theirs.ThreadID:
+			if c.Resolved {
+				t.Error("a thread that a person opened was resolved")
+			}
+		}
+	}
+	lines := strings.Join(e.log.Lines(), "\n")
+	if !strings.Contains(lines, "not resolving \""+theirs.ThreadID+"\"") || !strings.Contains(lines, "not resolving \"no-such-thread\"") {
+		t.Fatalf("log:\n%s", lines)
+	}
+	if !strings.Contains(lines, "1 earlier resolved") {
+		t.Fatalf("log:\n%s", lines)
 	}
 }
 
@@ -1334,7 +1391,7 @@ func TestBudgetStopsAgents(t *testing.T) {
 	git(t, e.seed, "commit", "-am", "budget")
 	git(t, e.seed, "push", e.remote, "main")
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{
-		Output: map[string]any{"summary": "fine", "findings": []any{}}, Usage: runner.Usage{CostUSD: 6},
+		Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}}, Usage: runner.Usage{CostUSD: 6},
 	}}
 	out := e.mustRun(Escalated)
 	if !strings.Contains(out.Reason, "budget for this run is used up ($6.00 of $5.00)") || e.calls(runner.RoleReviewer) != 1 || e.calls(runner.RoleApprover) != 0 {
@@ -1431,7 +1488,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 			e := newEnv(t, nil)
 			e.deps.DryRun = true // even with observe mode off
 			e.forge.AddComment("bob", "an existing comment")
-			e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"summary": "one issue", "findings": []any{
+			e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"resolved": []string{}, "summary": "one issue", "findings": []any{
 				map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong thing", "body": "It is wrong."},
 			}}}}
 			if name != "approve" {

@@ -32,10 +32,8 @@ type Status struct {
 	AgentTier   string   // tier the classifier agent raised to, with its reasons
 	AgentReason []string // empty when the agent pass changed nothing
 
-	Reviewed      bool
-	ReviewCount   string   // e.g. "3 findings (1 major, 2 minor)"
-	ReviewSummary string   // the reviewer's own summary
-	Unposted      []string // findings that were not posted as threads, one line each
+	Reviewed    bool
+	ReviewCount string // e.g. "3 findings (1 major, 2 minor)"
 
 	StewardMove    string // empty when the steward has not run
 	StewardPushed  string // short SHA of the pushed fix
@@ -98,13 +96,6 @@ func StatusComment(s Status) string {
 			fmt.Fprintf(&body, "- agent pass → %s: %s\n", s.AgentTier, oneLine(strings.Join(s.AgentReason, "; ")))
 		}
 		fold(&b, "Why tier "+s.Tier, body.String())
-	}
-	if s.Reviewed {
-		body := strings.TrimSpace(s.ReviewSummary)
-		if len(s.Unposted) > 0 {
-			body += "\n\nFindings not posted as threads:\n\n" + bullets(s.Unposted)
-		}
-		fold(&b, "Review", body)
 	}
 	if s.ApproverVerdict != "" {
 		fold(&b, "Approver", bullets(s.ApproverReasons))
@@ -212,4 +203,29 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // plain reduces text to its words, for comparing a headline with its detail.
 func plain(s string) string {
 	return oneLine(strings.NewReplacer("*", "", "`", "", "#", "", ">", "").Replace(s))
+}
+
+// Review is one review as firehose posts it: the reviewer's summary and what
+// changed in the list of open findings.
+type Review struct {
+	SHA      string // short
+	Summary  string // the reviewer's own text, markdown
+	Count    string // e.g. "3 findings (1 major, 2 minor)"
+	Resolved int    // earlier findings that no longer hold
+}
+
+// ReviewComment is the comment for one review. The findings themselves are
+// threads on the diff.
+func ReviewComment(r Review) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "### Firehose review · `%s`\n\n", r.SHA)
+	if s := strings.TrimSpace(r.Summary); s != "" {
+		b.WriteString(closeFence(s) + "\n\n")
+	}
+	b.WriteString("New in this review: " + r.Count)
+	if r.Resolved > 0 {
+		fmt.Fprintf(&b, " · %d earlier finding(s) resolved", r.Resolved)
+	}
+	b.WriteString("\n\n")
+	return b.String()
 }
