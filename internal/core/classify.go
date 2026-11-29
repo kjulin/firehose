@@ -5,96 +5,78 @@ import (
 	"strings"
 
 	"github.com/kjulin/firehose/internal/classify"
-	"github.com/kjulin/firehose/internal/config"
 	"github.com/kjulin/firehose/internal/forge"
 	"github.com/kjulin/firehose/internal/roles"
 	"github.com/kjulin/firehose/internal/runner"
 )
 
-// classify sets the risk tier. The rules are evaluated first; the classifier
-// agent can only raise what they say. It writes the tier and why, and what the policy allows at that tier.
+// classify sets the risk tier, in two steps: the rules of the policy decide
+// it, and the classifier agent, where the policy asks for one, may raise it.
+// The tier is written after each step: the agent reads what the rules said,
+// and the later stages read the tier that holds.
 func (it *iteration) classify() *end {
-	ev := it.Events
+	it.status(forge.StatusPending, "classifying")
+	cl, err := it.byRules()
+	if err != nil {
+		return it.fail(err)
+	}
+	if err := it.work.put(fileClassify, cl); err != nil {
+		return it.fail(err)
+	}
+	if it.policy.Classifier.AgentPass {
+		if e := it.agentMayRaise(&cl); e != nil {
+			return e
+		}
+		if err := it.work.put(fileClassify, cl); err != nil {
+			return it.fail(err)
+		}
+	}
+	it.Events.Infof("classify", "tier %s", cl.Tier)
+	return nil
+}
+
+// byRules evaluates the rules of the policy on the facts of the diff. The
+// highest tier that fires wins.
+func (it *iteration) byRules() (classifyRec, error) {
 	var mr mrRec
 	if err := it.work.must(fileMR, &mr); err != nil {
-		return it.fail(err)
+		return classifyRec{}, err
 	}
-	fixes, err := it.stewardCommits(mr.BaseSHA)
+	_, facts, err := it.facts(mr.change(), mr.BaseSHA)
 	if err != nil {
-		return it.fail(err)
-	}
-	it.status(forge.StatusPending, "classifying")
-	df, facts, err := it.facts(mr.change(), mr.BaseSHA)
-	if err != nil {
-		return it.fail(err)
+		return classifyRec{}, err
 	}
 	res, err := classify.Evaluate(it.policy, facts)
 	if err != nil {
-		return it.fail(err)
+		return classifyRec{}, err
 	}
-	cl := classifyRec{Tier: res.Tier, Tiers: it.policy.Tiers, Rules: []RuleHit{}}
+	cl := classifyRec{Tier: res.Tier, Rules: []RuleHit{}}
 	var hits []string
 	for _, f := range res.Fired {
 		cl.Rules = append(cl.Rules, RuleHit{ID: f.ID, Tier: f.Tier, Reason: f.Reason})
 		hits = append(hits, fmt.Sprintf("%s (%s)", f.ID, f.Tier))
 	}
-	ev.Infof("classify", "rules: %s", strings.Join(hits, ", "))
-	// The agent sees what the rules said, and what each tier allows.
-	if err = it.work.put(fileClassify, cl); err != nil {
-		return it.fail(err)
-	}
-	if err = it.work.put(filePolicy, it.allowed(cl.Tier, len(fixes))); err != nil {
-		return it.fail(err)
-	}
-
-	if it.policy.Classifier.AgentPass {
-		var answer roles.ClassifierResult
-		if esc, err := it.agent(runner.RoleClassifier, "classify", roles.ClassifierSchema(it.policy.Tiers), &answer); err != nil {
-			return it.fail(err)
-		} else if esc != "" {
-			return it.needsPerson(esc)
-		}
-		cl.AgentPass = &AgentPass{Tier: answer.Tier, Reasons: answer.Reasons}
-		raised := it.policy.Raise(cl.Tier, cl.AgentPass.Tier)
-		if raised != cl.Tier {
-			ev.Infof("classify", "agent pass: raised to %s: %s", raised, oneLine(strings.Join(cl.AgentPass.Reasons, "; ")))
-		} else {
-			ev.Infof("classify", "agent pass: no change")
-			cl.AgentPass.Reasons = nil
-		}
-		cl.Tier = raised
-	}
-	ev.Infof("classify", "tier %s", cl.Tier)
-
-	// A merge request that changes the policy is checked against it.
-	if cl.Policy, err = it.checkPolicyChange(df, it.head); err != nil {
-		return it.fail(err)
-	}
-	if pc := cl.Policy; pc != nil {
-		ev.Infof("policy", "%s", pc.Summary)
-		for _, f := range pc.Failures {
-			ev.Infof("policy", "  %s", oneLine(f))
-		}
-	}
-
-	if err = it.work.put(fileClassify, cl); err != nil {
-		return it.fail(err)
-	}
-	if err = it.work.put(filePolicy, it.allowed(cl.Tier, len(fixes))); err != nil {
-		return it.fail(err)
-	}
-	return it.checkpoint()
+	it.Events.Infof("classify", "rules: %s", strings.Join(hits, ", "))
+	return cl, nil
 }
 
-// allowed is what the policy and the operator allow on a merge request of tier.
-func (it *iteration) allowed(tier string, fixRoundsUsed int) policyRec {
-	approve, merge := config.EffectiveCeilings(it.policy, it.Operator)
-	paths := it.policy.Agents.Steward.Paths
-	return policyRec{
-		Tier: tier, Tiers: it.policy.Tiers, ApproveCeiling: approve, MergeCeiling: merge,
-		FixRoundsUsed: fixRoundsUsed, FixRoundsMax: it.policy.MaxEditRounds(),
-		StewardMayEdit:     orEmpty(paths.Allow),
-		StewardMayNotEdit:  append(append([]string{}, paths.Deny...), it.policy.ProtectedGlobs()...),
-		ApprovalNeedsGreen: it.policy.RequireCIGreen(),
+// agentMayRaise asks the classifier agent whether the change is riskier than
+// the rules could see. Its answer can raise the tier and never lower it.
+func (it *iteration) agentMayRaise(cl *classifyRec) *end {
+	var answer roles.ClassifierResult
+	if esc, err := it.agent(runner.RoleClassifier, "classify", roles.ClassifierSchema(it.policy.Tiers), &answer); err != nil {
+		return it.fail(err)
+	} else if esc != "" {
+		return it.needsPerson(esc)
 	}
+	cl.AgentPass = &AgentPass{Tier: answer.Tier, Reasons: answer.Reasons}
+	raised := it.policy.Raise(cl.Tier, answer.Tier)
+	if raised == cl.Tier {
+		it.Events.Infof("classify", "agent pass: no change")
+		cl.AgentPass.Reasons = nil
+		return nil
+	}
+	it.Events.Infof("classify", "agent pass: raised to %s: %s", raised, oneLine(strings.Join(answer.Reasons, "; ")))
+	cl.Tier = raised
+	return nil
 }

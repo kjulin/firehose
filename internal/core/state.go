@@ -63,7 +63,6 @@ type State struct {
 	Tier       string       `json:"tier,omitempty"`
 	Rules      []RuleHit    `json:"rules,omitempty"`
 	AgentPass  *AgentPass   `json:"agent_pass,omitempty"`
-	Policy     *PolicyCheck `json:"policy_check,omitempty"`
 	Review     *Review      `json:"review,omitempty"`
 	Steward    *StewardRec  `json:"steward,omitempty"`
 	Approver   *ApproverRec `json:"approver,omitempty"`
@@ -145,9 +144,6 @@ func (s *State) render() string {
 	}
 	if s.AgentPass != nil {
 		v.AgentTier, v.AgentReason = s.AgentPass.Tier, s.AgentPass.Reasons
-	}
-	if s.Policy != nil {
-		v.PolicySummary, v.PolicyFailed, v.PolicyFailures = s.Policy.Summary, !s.Policy.OK, s.Policy.Failures
 	}
 	if s.Review != nil {
 		v.Reviewed, v.ReviewCount, v.ReviewSummary = true, countBySeverity(s.Review.Findings), s.Review.Summary

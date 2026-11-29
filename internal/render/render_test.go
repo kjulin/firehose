@@ -108,34 +108,6 @@ func TestSupersededStatusIsFoldedWhole(t *testing.T) {
 	}
 }
 
-func TestPolicyCheck(t *testing.T) {
-	s := full()
-	s.PolicySummary = "valid and all 20 rule fixtures pass"
-	if vis := visible(StatusComment(s)); strings.Contains(vis, "Policy change") {
-		t.Errorf("a passing policy check is visible:\n%s", vis)
-	}
-	if body := StatusComment(s); !strings.Contains(body, "Policy change: valid and all 20 rule fixtures pass") {
-		t.Error("a passing policy check is not mentioned at all")
-	}
-	// A failing one blocks approval and must be seen.
-	s.PolicySummary, s.PolicyFailures = "2 of 20 rule fixtures fail", []string{"a.yml: tier low, want high", "b.yml: no rule fired"}
-	vis := visible(StatusComment(s))
-	for _, want := range []string{"**Policy change:** 2 of 20 rule fixtures fail", "- a.yml: tier low, want high", "- b.yml: no rule fired"} {
-		if !strings.Contains(vis, want) {
-			t.Errorf("visible part lacks %q:\n%s", want, vis)
-		}
-	}
-	// So must one that failed without a list of failures.
-	s.PolicySummary, s.PolicyFailed, s.PolicyFailures = "the policy is too large and was not checked", true, nil
-	body := StatusComment(s)
-	if vis := visible(body); !strings.Contains(vis, "**Policy change:** the policy is too large and was not checked") {
-		t.Errorf("a failing policy check without failures is not visible:\n%s", vis)
-	}
-	if n := strings.Count(body, "was not checked"); n != 1 {
-		t.Errorf("the failing policy check is shown %d times:\n%s", n, body)
-	}
-}
-
 // Text from an agent cannot close a section and so move itself, or what
 // follows, into the visible part.
 func TestAgentTextCannotBreakOutOfASection(t *testing.T) {

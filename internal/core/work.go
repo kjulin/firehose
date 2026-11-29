@@ -33,7 +33,7 @@ const (
 	fileComments = "comments.json"           // open, refreshed with it: the comment history
 	fileDiff     = "diff.patch"              // open: base..head
 	fileClassify = "classify.json"           // classify: the tier and why
-	filePolicy   = "policy.json"             // classify: what the policy allows on this merge request
+	filePolicy   = "policy.json"             // prepare: what the policy allows on this merge request
 	fileSince    = "since-last-review.patch" // review: what changed since the commit reviewed last
 	fileReview   = "review.json"             // review: summary and findings
 	fileCI       = "ci.json"                 // ci: state and failed jobs

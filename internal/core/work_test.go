@@ -88,7 +88,7 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 			if ci := readWork(t, task, "ci.json"); ci["state"] != "green" {
 				t.Errorf("ci.json = %v", ci)
 			}
-			if pol := readWork(t, task, "policy.json"); pol["tier"] != "low" || pol["highest_tier_firehose_may_approve"] != "medium" || pol["steward_fix_rounds_allowed"] != float64(2) {
+			if pol := readWork(t, task, "policy.json"); pol["highest_tier_firehose_may_approve"] != "medium" || pol["steward_fix_rounds_allowed"] != float64(2) {
 				t.Errorf("policy.json = %v", pol)
 			}
 		})}

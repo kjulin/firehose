@@ -8,7 +8,7 @@ firehose watch https://github.com/owner/repo https://gitlab.com/group/project
 
 It polls the repositories once a minute and runs an iteration on each open merge request that is due:
 
-- firehose has not run on its head commit yet, or the last run there did not finish;
+- firehose has no finished run on its head commit yet;
 - or something a person controls has changed since the last run: a push, a comment or review thread, a label, the title or description, draft or conflict state, the target branch;
 - or CI ended in a different state than the one the last run saw.
 

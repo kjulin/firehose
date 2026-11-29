@@ -25,6 +25,9 @@ func (it *iteration) approver() (ready bool, e *end) {
 	if e != nil {
 		return false, e
 	}
+	if g.policy != "" {
+		ev.Infof("gate", "policy change: %s", g.policy)
+	}
 	if len(g.work) > 0 {
 		ev.Infof("gate", "not ready: %s", strings.Join(g.work, "; "))
 		return false, nil
@@ -63,7 +66,7 @@ func (it *iteration) approver() (ready bool, e *end) {
 			return false, it.needsPerson("approver rejected and a human decision is needed: " + strings.Join(rec.Reasons, "; "))
 		}
 		// To the steward, which finds the rejection in the work directory.
-		return false, it.checkpoint()
+		return false, nil
 	default:
 		return false, it.needsPerson("approver escalated: " + orDefault(strings.Join(rec.Reasons, "; "), "no reason given"))
 	}
@@ -85,6 +88,7 @@ type gateResult struct {
 	// is switched off for this merge request.
 	aboveCeiling bool
 	tier, ci     string
+	policy       string // what the check of a changed firehose policy said; empty when it is not changed
 }
 
 // blocked lists every condition that forbids an approval outright.
@@ -114,11 +118,15 @@ func (it *iteration) gate() (gateResult, *end) {
 			return gateResult{}, it.fail(err)
 		}
 	}
-	return it.eligibility(mr, cl, ci, forgeComments(recs)), nil
+	g, err := it.eligibility(mr, cl, ci, forgeComments(recs))
+	if err != nil {
+		return g, it.fail(err)
+	}
+	return g, nil
 }
 
 // eligibility is the deterministic gate in front of an approval.
-func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []forge.Comment) gateResult {
+func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []forge.Comment) (gateResult, error) {
 	g := gateResult{tier: cl.Tier, ci: ci.State}
 	switch {
 	case ci.State == string(forge.CIRed):
@@ -131,8 +139,23 @@ func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []
 	if n := len(unresolvedHumanThreads(comments, it.self)); n > 0 {
 		g.work = append(g.work, fmt.Sprintf("%d unresolved review thread(s) from people", n))
 	}
-	if cl.Policy != nil && !cl.Policy.OK {
-		g.person = append(g.person, "the changed firehose policy does not pass its own checks")
+	// A merge request that changes the firehose policy or its fixtures is
+	// only approved when the changed policy is valid and its fixtures pass.
+	df, _, err := it.facts(mr.change(), mr.BaseSHA)
+	if err != nil {
+		return g, err
+	}
+	pc, err := it.checkPolicyChange(df, it.head)
+	if err != nil {
+		return g, err
+	}
+	if pc != nil {
+		g.policy = pc.Summary
+		if !pc.OK {
+			why := []string{pc.Summary}
+			why = append(why, pc.Failures[:min(len(pc.Failures), 3)]...)
+			g.person = append(g.person, "the changed firehose policy does not pass its own checks: "+strings.Join(why, "; "))
+		}
 	}
 	if mr.Draft {
 		g.person = append(g.person, "merge request is a draft")
@@ -142,7 +165,7 @@ func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []
 	}
 	approveCeil, _ := config.EffectiveCeilings(it.policy, it.Operator)
 	g.aboveCeiling = mr.SwitchedOff.NoApprove || !it.policy.WithinCeiling(cl.Tier, approveCeil)
-	return g
+	return g, nil
 }
 
 // approveAndMerge stamps the approval and merges when the tier allows it.
@@ -185,7 +208,10 @@ func (it *iteration) approveAndMerge() *end {
 	if err != nil {
 		return it.fail(err)
 	}
-	g := it.eligibility(mr, cl, ci, comments)
+	g, err := it.eligibility(mr, cl, ci, comments)
+	if err != nil {
+		return it.fail(err)
+	}
 	hard := g.blocked()
 	if g.aboveCeiling {
 		hard = append(hard, "approval was switched off for this merge request")
