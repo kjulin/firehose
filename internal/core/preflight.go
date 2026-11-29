@@ -6,12 +6,6 @@ import (
 	"github.com/kjulin/firehose/internal/forge"
 )
 
-// seen is what preflight read, kept for prepare so that it is not read twice.
-type seen struct {
-	change forge.ChangeRequest
-	base   string // merge base of the target branch and the head
-}
-
 // preflight decides whether firehose runs on this merge request at all. It
 // runs when the merge request is open, no person has switched firehose off
 // with the firehose:off label, and the policy on the target branch enables
@@ -63,10 +57,5 @@ func (it *iteration) preflight() *end {
 	if err != nil {
 		return it.fail(err)
 	}
-	if e := it.enabled(cr, base); e != nil {
-		return e
-	}
-
-	it.seen = &seen{change: cr, base: base}
-	return nil
+	return it.enabled(cr, base)
 }

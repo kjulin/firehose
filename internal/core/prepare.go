@@ -8,8 +8,14 @@ package core
 // From here on the iteration leaves a record on the merge request.
 func (it *iteration) prepare() *end {
 	ctx := it.ctx
-	cr, base := it.seen.change, it.seen.base
-	var err error
+	cr, e := it.live()
+	if e != nil {
+		return e
+	}
+	base, err := it.repo.MergeBase(ctx, "refs/heads/"+cr.TargetBranch, it.head)
+	if err != nil {
+		return it.fail(err)
+	}
 	if it.self, err = it.Forge.Self(ctx); err != nil {
 		return it.fail(err)
 	}
