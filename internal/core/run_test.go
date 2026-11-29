@@ -247,8 +247,8 @@ func TestReviewerCanReadTheHistoryWithGit(t *testing.T) {
 		t.Fatalf("reviewer ran %d times", len(prompts))
 	}
 	for i, a := range access {
-		if a != runner.SandboxedGit {
-			t.Errorf("review %d: access %v, want a shell for git only", i+1, a)
+		if a != runner.SandboxedRead {
+			t.Errorf("review %d: access %v, want a sandboxed shell", i+1, a)
 		}
 	}
 	if !strings.Contains(prompts[0], "- Review round: 1\n") || !strings.Contains(prompts[1], "- Review round: 2\n") {
@@ -266,7 +266,7 @@ func TestReviewerCanReadTheHistoryWithGit(t *testing.T) {
 
 // On a machine without a sandbox the reviewer has no shell, and reviews from
 // the files as before.
-func TestReviewerRunsWithoutGitWhereThereIsNoSandbox(t *testing.T) {
+func TestReviewerRunsWithoutAShellWhereThereIsNoSandbox(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{
 		{Err: fmt.Errorf("fake: %w: no bwrap", runner.ErrSandbox)},
@@ -279,7 +279,7 @@ func TestReviewerRunsWithoutGitWhereThereIsNoSandbox(t *testing.T) {
 			access = append(access, c.Access)
 		}
 	}
-	if !slices.Equal(access, []runner.Access{runner.SandboxedGit, runner.ReadOnly}) {
+	if !slices.Equal(access, []runner.Access{runner.SandboxedRead, runner.ReadOnly}) {
 		t.Fatalf("reviewer access: %v", access)
 	}
 }

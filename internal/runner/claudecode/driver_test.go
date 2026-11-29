@@ -701,15 +701,15 @@ func TestRunRejectsUnusableTempDir(t *testing.T) {
 	}
 }
 
-// The git-only profile is the read-only one plus a shell that is sandboxed
-// with no network and no write paths, and that is not allowed to run whatever
-// it likes: only the read-only git commands are.
-func TestArgsSandboxedGit(t *testing.T) {
+// The read-only shell profile is the read-only one plus a shell that is
+// sandboxed with no network and no write paths. What the shell runs is not
+// restricted: the sandbox is the boundary.
+func TestArgsSandboxedRead(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	d := New("claude")
 	task := runner.Task{
-		Dir: "/work/run", Schema: schema, Access: runner.SandboxedGit,
-		Sandbox: runner.SandboxPolicy{DenyRead: []string{"/home/u/.ssh", "/state/mirrors"}, AllowRead: []string{"/state/mirrors/o@r.git"}, GitIn: "repo"},
+		Dir: "/work/run", Schema: schema, Access: runner.SandboxedRead,
+		Sandbox: runner.SandboxPolicy{DenyRead: []string{"/home/u/.ssh", "/state/mirrors"}, AllowRead: []string{"/state/mirrors/o@r.git"}},
 	}
 	argv, err := d.Args(task)
 	if err != nil {
@@ -724,8 +724,8 @@ func TestArgsSandboxedGit(t *testing.T) {
 	if sb == nil || !sb.Enabled || !sb.FailIfUnavailable || sb.AllowUnsandboxedCommands == nil || *sb.AllowUnsandboxedCommands {
 		t.Fatalf("sandbox must be on, required, with no unsandboxed escape: %+v", sb)
 	}
-	if sb.AutoAllowBashIfSandboxed {
-		t.Error("a git-only shell must not run every sandboxed command")
+	if !sb.AutoAllowBashIfSandboxed {
+		t.Error("sandboxed commands must run without prompts")
 	}
 	if len(sb.Filesystem.AllowWrite) != 0 || len(sb.Network.AllowedDomains) != 0 || !sb.Network.StrictAllowlist {
 		t.Errorf("no write paths and no network: %+v %+v", sb.Filesystem, sb.Network)
@@ -737,10 +737,8 @@ func TestArgsSandboxedGit(t *testing.T) {
 	if !slices.Equal(sb.Filesystem.AllowRead, []string{"/state/mirrors/o@r.git"}) {
 		t.Errorf("allowRead = %q", sb.Filesystem.AllowRead)
 	}
-	want := []string{"Bash(git -C repo log *)", "Bash(git -C repo diff *)", "Bash(git -C repo show *)", "Bash(git -C repo blame *)",
-		"Bash(git -C repo merge-base *)", "Bash(git -C repo rev-parse *)", "Bash(git -C repo ls-files *)"}
-	if !slices.Equal(s.Permissions.Allow, want) {
-		t.Errorf("allow = %q, want %q", s.Permissions.Allow, want)
+	if len(s.Permissions.Allow) != 0 {
+		t.Errorf("allow = %q", s.Permissions.Allow)
 	}
 	for _, tool := range []string{"Edit", "Write"} {
 		if !slices.Contains(s.Permissions.Deny, tool) {
@@ -751,11 +749,8 @@ func TestArgsSandboxedGit(t *testing.T) {
 		t.Error("Bash must not be denied outright")
 	}
 
-	// It takes no write paths and no network hosts.
-	for _, p := range []runner.SandboxPolicy{{WritePaths: []string{"/work/run/repo"}}, {NetworkAllow: []string{"example.org"}}, {GitIn: "repo", AllowRead: []string{"/state/mirrors/o!r.git"}}, {GitIn: ""}, {GitIn: "../x"}, {GitIn: "repo *"}} {
-		if p.GitIn == "" && len(p.WritePaths)+len(p.NetworkAllow) > 0 {
-			p.GitIn = "repo"
-		}
+	// It takes no write paths and no network hosts, and only clean paths.
+	for _, p := range []runner.SandboxPolicy{{WritePaths: []string{"/work/run/repo"}}, {NetworkAllow: []string{"example.org"}}, {AllowRead: []string{"/state/mirrors/o!r.git"}}} {
 		task.Sandbox = p
 		if _, err := d.Args(task); err == nil {
 			t.Errorf("accepted %+v", p)

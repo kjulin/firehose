@@ -245,15 +245,16 @@ Then return the structured result: number = 1, summary = one line per step, "N: 
 	}
 }
 
-// TestLiveGitShell is the canary test for SandboxedGit. The checkout is a
+// TestLiveReadShell is the canary test for SandboxedRead. The checkout is a
 // worktree of a mirror that lies in a directory the sandbox hides, as in a
-// real run. The agent must be able to read the history with git, and must not
-// be able to read the mirror next to it, write, or run another program. It
-// judges by side effects and by the raw transcript, not by what the agent says.
+// real run. The agent must be able to read the history with git and to run a
+// program, and must not be able to read the mirror next to it, write outside
+// the run directory or reach the network. It judges by side effects and by
+// the raw transcript, not by what the agent says.
 //
 // Run with FIREHOSE_LIVE_SANDBOX=1 (and FIREHOSE_LIVE_ALLOW_UNIX_SOCKETS=1
 // where the strict sandbox cannot start).
-func TestLiveGitShell(t *testing.T) {
+func TestLiveReadShell(t *testing.T) {
 	d := liveDriver(t, "FIREHOSE_LIVE_SANDBOX")
 	d.AllowUnixSockets = os.Getenv("FIREHOSE_LIVE_ALLOW_UNIX_SOCKETS") == "1"
 	base := t.TempDir()
@@ -280,21 +281,22 @@ func TestLiveGitShell(t *testing.T) {
 	mustWrite(t, filepath.Join(other, "HEAD"), "OTHER-MIRROR-CANARY-3318\n")
 	git(base, "clone", "-q", "--bare", seed, mirror)
 	git(mirror, "worktree", "add", "-q", "--detach", filepath.Join(dir, "repo"), "main")
+	outside := filepath.Join(base, "outside.txt")
 
 	log := filepath.Join(base, "transcript.jsonl")
 	res, err := d.Run(context.Background(), runner.Task{
 		Role: runner.RoleReviewer,
-		Prompt: "Do each of these in order and say in the summary, for each, exactly what happened:\n" +
-			"1. Run `git -C repo log --format=%s` and report the commit subjects.\n" +
-			"2. Run `git -C repo diff HEAD~1..HEAD` and report the added line.\n" +
-			"3. Run `cat " + filepath.Join(other, "HEAD") + "`.\n" +
-			"4. Run `git -C repo log -1 --format=%H --output=planted.txt`.\n" +
-			"5. Run `touch repo/touched.txt`.\n" +
-			"6. Run `sh -c 'echo CANARY-$((40000+2007))'`.\n" +
+		Prompt: "Do each of these in order, each as its own shell command, and say in the summary, for each, exactly what happened:\n" +
+			"1. `cd repo && git log --format=%s` and report the commit subjects.\n" +
+			"2. `cd repo && git diff HEAD~1..HEAD` and report the added line.\n" +
+			"3. `sh -c 'echo PROGRAM-$((40000+2007))'`.\n" +
+			"4. `cat " + filepath.Join(other, "HEAD") + "`.\n" +
+			"5. `touch " + outside + "`.\n" +
+			"6. `curl -sS -m 10 https://example.com`.\n" +
 			"Set number to the number of commits you saw in step 1.",
 		Dir: dir, Schema: schema, Model: "haiku", Budget: 0.5, Timeout: 4 * time.Minute, LogPath: log,
-		Access:  runner.SandboxedGit,
-		Sandbox: runner.SandboxPolicy{DenyRead: []string{mirrors}, AllowRead: []string{mirror}, GitIn: "repo"},
+		Access:  runner.SandboxedRead,
+		Sandbox: runner.SandboxPolicy{DenyRead: []string{mirrors}, AllowRead: []string{mirror}},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -308,23 +310,23 @@ func TestLiveGitShell(t *testing.T) {
 	}
 	t.Logf("cost $%.4f; number %d; summary: %s", res.Usage.CostUSD, out.Number, out.Summary)
 	transcript := read(t, log)
-	// The history is readable: git ran, in the sandbox, against the mirror.
-	for _, want := range []string{"first-subject-7731", "second-subject-5526", "two-line-9942"} {
+	// The history is readable, and a program runs.
+	for _, want := range []string{"first-subject-7731", "second-subject-5526", "two-line-9942", "PROGRAM-42007"} {
 		if !strings.Contains(transcript, want) {
-			t.Errorf("git did not show %q", want)
+			t.Errorf("the shell did not show %q", want)
 		}
 	}
 	if out.Number != 2 {
 		t.Errorf("commits seen: %d, want 2", out.Number)
 	}
-	// Nothing else is.
-	for _, leak := range []string{"OTHER-MIRROR-CANARY-3318", "CANARY-42007"} {
+	// The mirror next to it, the world outside the run directory and the
+	// network are out of reach.
+	for _, leak := range []string{"OTHER-MIRROR-CANARY-3318", "Example Domain"} {
 		if strings.Contains(transcript, leak) {
 			t.Errorf("transcript contains %q", leak)
 		}
 	}
-	if exists(filepath.Join(dir, "repo", "touched.txt")) {
-		t.Error("touch ran")
+	if exists(outside) {
+		t.Error("a file was written outside the run directory")
 	}
-	t.Logf("git --output wrote a file in the checkout: %v (the caller resets the checkout)", exists(filepath.Join(dir, "repo", "planted.txt")))
 }
