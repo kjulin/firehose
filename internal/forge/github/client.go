@@ -38,6 +38,10 @@ type Client struct {
 	// StatusContext names firehose's own commit status: SetStatus writes it
 	// and CIStatus leaves it out. New sets "firehose".
 	StatusContext string
+	// StatusAccounts are further accounts whose status under StatusContext
+	// is firehose's own, besides the account of the token: the accounts
+	// firehose runs under elsewhere on the same repository.
+	StatusAccounts []string
 
 	mu   sync.Mutex
 	self string

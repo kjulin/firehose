@@ -282,6 +282,9 @@ type Operator struct {
 		TokenCommand string `yaml:"token_command"` // shell command printing the token
 		// StatusContext names firehose's line in the checks of a commit; default "firehose".
 		StatusContext string `yaml:"status_context"`
+		// StatusAccounts are other accounts whose status under StatusContext
+		// is firehose's own and so is not CI; default: only the token's account.
+		StatusAccounts []string `yaml:"status_accounts"`
 	} `yaml:"forge"`
 	Observe *bool `yaml:"observe"` // default true: post verdicts, never push/approve/merge
 	Limits  struct {

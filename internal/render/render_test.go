@@ -200,6 +200,10 @@ func TestUnclosedCodeBlockIsClosed(t *testing.T) {
 		{"a tilde line does not close a backtick block", "```\n~~~\nx", "```\n~~~\nx\n```"},
 		{"a fence with text after it does not close", "```\n``` not a close", "```\n``` not a close\n```"},
 		{"indented by four is not a fence", "    ```\nx", "    ```\nx"},
+		{"inline code at the start of a line is not a fence", "```go test ./...``` failed", "```go test ./...``` failed"},
+		{"open after a line of inline code", "```a``` b\n```\nx", "```a``` b\n```\nx\n```"},
+		{"a tilde fence may have a backtick after it", "~~~ `a`\nx", "~~~ `a`\nx\n~~~"},
+		{"open in a list item is closed with its indentation", "- ran:\n  ```\n  go test", "- ran:\n  ```\n  go test\n  ```"},
 	}
 	for _, tt := range tests {
 		if got := closeFence(tt.in); got != tt.want {

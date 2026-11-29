@@ -193,6 +193,7 @@ observe: false                      # default true
 forge:
   token_env: FIREHOSE_GITLAB_TOKEN  # default; FIREHOSE_GITHUB_TOKEN for GitHub. Or token_command: 'pass show firehose'
   status_context: firehose          # name of firehose's line in the checks of a commit (GitHub)
+  status_accounts: [firehose-bot]   # other accounts whose line of that name is firehose's, not CI; default: only the token's account
 limits:
   max_approve_tier: medium
   max_merge_tier: low
@@ -242,7 +243,7 @@ A fine-grained personal access token for the repository needs these repository p
 | Commit statuses | Read and write | CI state; firehose's own line in the checks |
 | Actions | Read | Logs of failed jobs (optional) |
 
-For a dry run, read access to all of them is enough.
+For a dry run, read access to all of them is enough. A dry run under another account than the one firehose usually runs as must name that account in `forge.status_accounts` of the operator config. Otherwise the line that account left on the commit counts as CI: "waiting for a person" as CI that never finishes, "the run failed" as red CI. The same holds for any run whose token cannot write commit statuses.
 
 A classic personal access token with the `repo` scope works as well. That is what has been tried with a bot account that is a collaborator on a repository owned by a personal account.
 

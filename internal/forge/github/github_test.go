@@ -373,10 +373,14 @@ func TestCIStatusLeavesOutFirehosesOwnStatus(t *testing.T) {
 		{"someone else overwrote firehose's line", `[{"context":"firehose","state":"pending"}]`, history("mallory", "bot"), forge.CIRunning, 1},
 		{"name in the status but not in the history counts", `[{"context":"firehose","state":"pending"}]`, `[]`, forge.CIRunning, 1},
 		{"no line of that name: the history is not read", `[{"context":"ci","state":"success"}]`, history("bot"), forge.CIGreen, 0},
+		{"pending line of a configured account is ignored", `[{"context":"ci","state":"success"},{"context":"firehose","state":"pending"}]`, history("Team-Bot"), forge.CIGreen, 1},
+		{"error line of a configured account does not make CI red", `[{"context":"ci","state":"success"},{"context":"firehose","state":"error"}]`, history("team-bot", "mallory"), forge.CIGreen, 1},
+		{"someone else overwrote a configured account's line", `[{"context":"firehose","state":"pending"}]`, history("mallory", "team-bot"), forge.CIRunning, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := newGH(t)
+			g.StatusAccounts = []string{"team-bot"}
 			g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[]}`))
 			g.on("GET "+repo+"/commits/"+sha+"/status", reply(200, `{"statuses":`+tt.statuses+`}`))
 			g.on("GET "+repo+"/commits/"+sha+"/statuses", reply(200, tt.history))

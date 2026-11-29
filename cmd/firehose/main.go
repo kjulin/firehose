@@ -152,6 +152,7 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 		if op.Forge.StatusContext != "" {
 			gh.StatusContext = op.Forge.StatusContext
 		}
+		gh.StatusAccounts = op.Forge.StatusAccounts
 		s.forge = gh
 	} else {
 		s.forge = gitlab.New(base, token, nil)

@@ -180,8 +180,11 @@ func (f *Forge) CIStatus(_ context.Context, _ forge.ChangeRef, sha string) (forg
 }
 
 // SetStatus implements forge.Forge. The recorded statuses never show up in
-// CIStatus.
-func (f *Forge) SetStatus(_ context.Context, _ forge.ChangeRef, sha string, s forge.CommitStatus) error {
+// CIStatus. Like a real forge, it writes nothing once ctx is done.
+func (f *Forge) SetStatus(ctx context.Context, _ forge.ChangeRef, sha string, s forge.CommitStatus) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.Err["SetStatus"]; err != nil {

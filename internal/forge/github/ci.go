@@ -150,7 +150,9 @@ func (c *Client) SetStatus(ctx context.Context, ref forge.ChangeRef, sha string,
 // someone else wrote is CI like any other, or a failing check could be hidden
 // by naming it after firehose. So when the name occurs, the history of the
 // commit's statuses is read, and the status is left out only if its newest
-// entry was written by firehose's own account.
+// entry was written by firehose's own account, or by one of StatusAccounts:
+// a dry run writes nothing, so the line it meets is that of the account
+// firehose usually runs under.
 func (c *Client) withoutOwnStatus(ctx context.Context, commit string, statuses []commitStatus) ([]commitStatus, error) {
 	own := slices.IndexFunc(statuses, func(s commitStatus) bool { return s.Context == c.StatusContext })
 	if own < 0 || c.StatusContext == "" {
@@ -175,7 +177,7 @@ func (c *Client) withoutOwnStatus(ctx context.Context, commit string, statuses [
 		if h.Context != c.StatusContext {
 			continue
 		}
-		if h.Creator.Login != self {
+		if h.Creator.Login != self && !slices.ContainsFunc(c.StatusAccounts, func(a string) bool { return strings.EqualFold(a, h.Creator.Login) }) {
 			return statuses, nil
 		}
 		return slices.Delete(slices.Clone(statuses), own, own+1), nil
