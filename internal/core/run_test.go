@@ -24,6 +24,7 @@ import (
 )
 
 const testPolicy = `
+enabled_when: '!labels.exists(l, l == "firehose:off")'
 tiers: [low, medium, high, critical]
 classifier:
   rules:
@@ -823,7 +824,7 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 		approved int
 		reason   string
 	}{
-		{"off label", func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped, 0, "switched off"},
+		{"off label", func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped, 0, "enabled_when is false"},
 		{"no-approve label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-approve"} }, Escalated, 0, "approval was switched off"},
 		{"review thread", func(e *env) { e.forge.AddThread("alice", "Please wait.", false) }, Escalated, 0, "1 unresolved review thread(s) from people"},
 		{"draft", func(e *env) { e.forge.Change.Draft = true }, Escalated, 0, "merge request is a draft"},
@@ -1033,7 +1034,7 @@ func TestCommitStatusFollowsTheRun(t *testing.T) {
 		e := newEnv(t, nil)
 		e.approverThen(func() { e.forge.Change.Labels = []string{"firehose:off"} })
 		e.mustRun(Skipped)
-		if got := e.statuses(); got[len(got)-1] != short(e.head)+" success: skipped: switched off for this merge request" {
+		if got := e.statuses(); got[len(got)-1] != short(e.head)+" success: skipped: enabled_when is false for this merge request" {
 			t.Errorf("last status: %s", got[len(got)-1])
 		}
 	})

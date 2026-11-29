@@ -127,7 +127,7 @@ Either way:
 
 ## After either path
 
-- Create the switch labels in the project, with the user's agreement, so that people can stop firehose on one merge request: `firehose:off`, `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`. A label that does not exist cannot be set, and labels are the only switches.
+- Create the switch labels in the project, with the user's agreement, so that people can switch parts of a run off on one merge request: `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`. A label that does not exist cannot be set, and labels are the only switches.
 - If the policy opts merge requests in by label, add the label to one and watch the first run with the user.
 - Exit codes of `firehose run`, for scripts: 0 approved, merged or skipped; 10 another iteration is due; 20 escalated to a person; 1 an error.
 

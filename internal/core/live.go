@@ -10,8 +10,8 @@ import "github.com/kjulin/firehose/internal/forge"
 // a person did meanwhile.
 
 // live reads the merge request as it is now. It ends the iteration when the
-// head has moved, when the merge request is no longer open, or when someone
-// switched firehose off.
+// head has moved, when the merge request is no longer open, or when the
+// policy no longer enables it, for example because a label was taken away.
 func (it *iteration) live() (forge.ChangeRequest, *end) {
 	cr, err := it.Forge.GetChange(it.ctx, it.ref)
 	switch {
@@ -19,12 +19,10 @@ func (it *iteration) live() (forge.ChangeRequest, *end) {
 		return cr, it.fail(err)
 	case cr.HeadSHA != it.head:
 		return cr, it.superseded(cr.HeadSHA, nil)
-	case switches(cr.Labels).Off:
-		return cr, it.skip("switched off for this merge request")
 	case cr.State != forge.StateOpen:
 		return cr, it.skip("merge request is " + string(cr.State))
 	}
-	return cr, nil
+	return cr, it.enabled(cr)
 }
 
 // liveRec is live, as the record that the stages work with.
