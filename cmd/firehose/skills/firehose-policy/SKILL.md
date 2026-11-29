@@ -195,7 +195,7 @@ Going live, in order:
 
 These can only tighten the policy:
 
-- Labels: `firehose:off`, `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`
+- Labels: `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`. To stop firehose on one merge request altogether, make `enabled_when` false for it: remove the opt-in label, or give the policy an opt-out such as `!labels.exists(l, l == "firehose:off")`.
 - Labels are the only switches; there are no comment commands. A label must exist in the project before anyone can set it.
 
 ## When a result is surprising
@@ -203,7 +203,7 @@ These can only tighten the policy:
 | Result | Usual cause |
 |---|---|
 | `SKIPPED no .firehose.yml on <branch>` | Policy not merged yet. Use `--policy`. |
-| `SKIPPED` with a label or `enabled_when` reason | The merge request does not match `enabled_when`, or carries `firehose:off`. |
+| `SKIPPED` with a label or `enabled_when` reason | The merge request does not match `enabled_when`. |
 | `no forge token` | No token variable, no `glab` or `gh` login, and no HTTPS credential in git (typical with SSH remotes). Set `FIREHOSE_GITLAB_TOKEN` or `FIREHOSE_GITHUB_TOKEN`. |
 | Top tier, rule `firehose-no-rule-matched` | No rule fired. Add a catch-all. |
 | Top tier, rule `firehose-protected-paths` | The change touches the policy or CI definitions. Intended. |

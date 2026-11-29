@@ -2,8 +2,10 @@
 # the merge request itself, so an author cannot change the rules they are
 # judged by. Check it with: firehose config validate
 #
-# Firehose only acts on merge requests where this is true. Remove the line to
-# act on every merge request.
+# Firehose only acts on merge requests where this is true, and stops when it
+# no longer is: taking the label away switches firehose off for that merge
+# request. To act on every merge request and keep a way out, use
+#   enabled_when: '!labels.exists(l, l == "firehose:off")'
 enabled_when: 'labels.exists(l, l == "firehose")'
 
 tiers: [low, medium, high, critical]

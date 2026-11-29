@@ -44,9 +44,16 @@ func (it *iteration) loadPolicy(targetBranch string) *end {
 	return nil
 }
 
-// enabled evaluates the policy's enabled_when on the merge request and ends
-// the iteration when it is false.
-func (it *iteration) enabled(cr forge.ChangeRequest, base string) *end {
+// enabled evaluates the policy's enabled_when on the merge request as it is
+// now, and ends the iteration when it is false. It is the one answer to
+// whether firehose acts on a merge request, so it is asked again whenever the
+// merge request is read again: taking away the label that a policy asks for
+// stops a run that is under way.
+func (it *iteration) enabled(cr forge.ChangeRequest) *end {
+	base, err := it.repo.MergeBase(it.ctx, "refs/heads/"+cr.TargetBranch, it.head)
+	if err != nil {
+		return it.fail(err)
+	}
 	_, facts, err := it.facts(cr, base)
 	if err != nil {
 		return it.fail(err)
@@ -55,16 +62,15 @@ func (it *iteration) enabled(cr forge.ChangeRequest, base string) *end {
 	if err != nil {
 		return it.fail(fmt.Errorf("enabled_when: %w", err))
 	}
-	if on {
-		return nil
-	}
 	// A dry run with a local policy is someone trying a policy out, often on
 	// a merge request that has no opt-in label yet.
-	if !it.DryRun || it.LocalPolicy == nil {
-		return it.skip("enabled_when is false for this merge request")
+	if on || (it.DryRun && it.LocalPolicy != nil) {
+		if !on && it.work == nil { // said once, before the run begins
+			it.Events.Infof("config", "enabled_when is false: a real run would skip this merge request; continuing because this is a dry run with --policy")
+		}
+		return nil
 	}
-	it.Events.Infof("config", "enabled_when is false: a real run would skip this merge request; continuing because this is a dry run with --policy")
-	return nil
+	return it.skip("enabled_when is false for this merge request")
 }
 
 // facts computes what the classifier rules are evaluated on.

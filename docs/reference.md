@@ -22,18 +22,19 @@
 
 ## Controlling one merge request
 
-People can switch parts of firehose off for a single merge request. These can only tighten the policy.
+People can switch parts of a run off for a single merge request. These can only tighten the policy.
 
 | Label | Effect |
 |---|---|
-| `firehose:off` | Firehose does nothing on this merge request. |
 | `firehose:no-steward` | No fixes are pushed. |
 | `firehose:no-approve` | Firehose does not approve; its approver's verdict is passed on as advice. |
 | `firehose:no-merge` | Firehose approves but does not merge. |
 
 Labels are the only switches. The forge decides who may set a label, and a label must exist in the project before it can be set. There are no comment commands.
 
-`firehose run` always runs a full, fresh iteration when the merge request is open, the policy enables it and it has no `firehose:off` label. It does not look at what an earlier run did, also not on the same commit. Deciding whether a run is due is the watcher's job.
+To stop firehose on one merge request altogether, make the policy's `enabled_when` false for it. With a policy that opts merge requests in by label, remove that label. A policy that acts on every merge request can leave a way out, for example `enabled_when: '!labels.exists(l, l == "firehose:off")'`. `enabled_when` is evaluated at the start of a run and again before firehose pushes, approves or merges, so it also stops a run that is under way.
+
+`firehose run` always runs a full, fresh iteration when the merge request is open and the policy's `enabled_when` holds for it. It does not look at what an earlier run did, also not on the same commit. Deciding whether a run is due is the watcher's job.
 
 An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
 

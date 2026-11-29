@@ -7,10 +7,10 @@ import (
 )
 
 // preflight decides whether firehose runs on this merge request at all. It
-// runs when the merge request is open, no person has switched firehose off
-// with the firehose:off label, and the policy on the target branch enables
-// it. Nothing firehose did earlier is asked: a run on a commit it has already
-// handled is a full, fresh run.
+// runs when the merge request is open and the policy on the target branch
+// enables it; enabled_when is where a policy says which merge requests it
+// wants, and how people switch it off for one. Nothing firehose did earlier
+// is asked: a run on a commit it has already handled is a full, fresh run.
 //
 // It needs one call to the forge and the repository. It writes nothing, here
 // or on the merge request.
@@ -27,9 +27,6 @@ func (it *iteration) preflight() *end {
 	}
 	if cr.SourceProject != "" && cr.SourceProject != it.ref.Project {
 		return it.skip("merge requests from forks are not supported")
-	}
-	if switches(cr.Labels).Off {
-		return it.skip("switched off for this merge request")
 	}
 
 	// The policy is in the repository, on the target branch.
@@ -53,9 +50,5 @@ func (it *iteration) preflight() *end {
 	if e := it.loadPolicy(cr.TargetBranch); e != nil {
 		return e
 	}
-	base, err := it.repo.MergeBase(ctx, "refs/heads/"+cr.TargetBranch, it.head)
-	if err != nil {
-		return it.fail(err)
-	}
-	return it.enabled(cr, base)
+	return it.enabled(cr)
 }
