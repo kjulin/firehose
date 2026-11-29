@@ -111,7 +111,7 @@ Your final answer is the structured result only, with no other text.
 - `move`: `fix`, `propose` or `escalate`.
 - `summary`: posted on the merge request for humans. Its first line is all
   that most people read; the rest is folded away. So the first line must stand
-  alone: one plain sentence of at most 200 characters, with no markdown. For
+  alone: one plain sentence of at most 180 characters, with no markdown. For
   `escalate` it is the decision or action you need from a person. For `fix`
   and `propose` it is the outcome. Then a blank line, then the details as short
   bullets. Be specific, and do not repeat the first line.

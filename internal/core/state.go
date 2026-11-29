@@ -147,7 +147,7 @@ func (s *State) render() string {
 		v.AgentTier, v.AgentReason = s.AgentPass.Tier, s.AgentPass.Reasons
 	}
 	if s.Policy != nil {
-		v.PolicySummary, v.PolicyFailures = s.Policy.Summary, s.Policy.Failures
+		v.PolicySummary, v.PolicyFailed, v.PolicyFailures = s.Policy.Summary, !s.Policy.OK, s.Policy.Failures
 	}
 	if s.Review != nil {
 		v.Reviewed, v.ReviewCount, v.ReviewSummary = true, countBySeverity(s.Review.Findings), s.Review.Summary

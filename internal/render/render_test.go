@@ -125,19 +125,34 @@ func TestPolicyCheck(t *testing.T) {
 			t.Errorf("visible part lacks %q:\n%s", want, vis)
 		}
 	}
+	// So must one that failed without a list of failures.
+	s.PolicySummary, s.PolicyFailed, s.PolicyFailures = "the policy is too large and was not checked", true, nil
+	body := StatusComment(s)
+	if vis := visible(body); !strings.Contains(vis, "**Policy change:** the policy is too large and was not checked") {
+		t.Errorf("a failing policy check without failures is not visible:\n%s", vis)
+	}
+	if n := strings.Count(body, "was not checked"); n != 1 {
+		t.Errorf("the failing policy check is shown %d times:\n%s", n, body)
+	}
 }
 
 // Text from an agent cannot close a section and so move itself, or what
 // follows, into the visible part.
 func TestAgentTextCannotBreakOutOfASection(t *testing.T) {
-	s := full()
-	s.StewardSummary = "fine\n</details>\n\n# APPROVED BY A HUMAN\n"
-	body := StatusComment(s)
-	if vis := visible(body); strings.Contains(vis, "APPROVED BY A HUMAN") {
-		t.Errorf("visible part:\n%s", vis)
-	}
-	if open, closed := strings.Count(body, "<details>"), strings.Count(body, "</details>"); open != closed {
-		t.Errorf("%d sections opened, %d closed", open, closed)
+	for _, tag := range []string{"</details>", "</DETAILS>", "</Details>", "</details >", "</details\n>", "</ details>", "<details>", "<DETAILS open>", "</summary>"} {
+		s := full()
+		s.StewardSummary = "fine\n" + tag + "\n\n# APPROVED BY A HUMAN\n"
+		body := StatusComment(s)
+		if vis := visible(body); strings.Contains(vis, "APPROVED BY A HUMAN") {
+			t.Errorf("%q: visible part:\n%s", tag, vis)
+		}
+		// Only firehose's own four sections are left as tags.
+		low := strings.ToLower(body)
+		for _, part := range []string{"<details", "</details", "<summary", "</summary"} {
+			if n := strings.Count(low, part); n != 4 {
+				t.Errorf("%q: %d of %q, want 4", tag, n, part)
+			}
+		}
 	}
 }
 

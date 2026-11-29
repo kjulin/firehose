@@ -10,6 +10,7 @@ package render
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -32,6 +33,7 @@ type Status struct {
 	AgentReason []string // empty when the agent pass changed nothing
 
 	PolicySummary  string // empty unless the merge request changes the policy
+	PolicyFailed   bool   // the check did not pass; it may have no failure list
 	PolicyFailures []string
 
 	Reviewed      bool
@@ -88,8 +90,12 @@ func StatusComment(s Status) string {
 		b.WriteString(strings.Join(facts, " · ") + "\n\n")
 	}
 	// A failing policy check blocks approval, so it is not folded away.
-	if len(s.PolicyFailures) > 0 {
-		fmt.Fprintf(&b, "**Policy change:** %s\n\n%s\n\n", oneLine(s.PolicySummary), bullets(s.PolicyFailures))
+	failed := s.PolicyFailed || len(s.PolicyFailures) > 0
+	if failed {
+		fmt.Fprintf(&b, "**Policy change:** %s\n\n", oneLine(s.PolicySummary))
+		if len(s.PolicyFailures) > 0 {
+			b.WriteString(bullets(s.PolicyFailures) + "\n\n")
+		}
 	}
 
 	if s.Tier != "" {
@@ -104,7 +110,7 @@ func StatusComment(s Status) string {
 		if len(s.AgentReason) > 0 {
 			fmt.Fprintf(&body, "- agent pass → %s: %s\n", s.AgentTier, oneLine(strings.Join(s.AgentReason, "; ")))
 		}
-		if s.PolicySummary != "" && len(s.PolicyFailures) == 0 {
+		if s.PolicySummary != "" && !failed {
 			fmt.Fprintf(&body, "\nPolicy change: %s\n", oneLine(s.PolicySummary))
 		}
 		fold(&b, "Why tier "+s.Tier, body.String())
@@ -167,10 +173,15 @@ func fold(b *strings.Builder, title, body string) {
 	if body == "" {
 		return
 	}
-	// Text from an agent must not be able to close the section early.
-	body = strings.ReplaceAll(body, "</details>", "&lt;/details&gt;")
+	// Text from an agent must not be able to close the section early, nor to
+	// open one that it leaves unclosed.
+	body = sectionTag.ReplaceAllString(body, "&lt;${1}")
 	fmt.Fprintf(b, "<details><summary>%s</summary>\n\n%s\n\n</details>\n\n", title, body)
 }
+
+// sectionTag matches the start of a details or summary tag, opening or
+// closing, in any case and with the white space HTML allows.
+var sectionTag = regexp.MustCompile(`(?i)<(/?\s*(?:details|summary)\b)`)
 
 func bullets(items []string) string {
 	var b strings.Builder
