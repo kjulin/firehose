@@ -173,6 +173,32 @@ func TestGetChange(t *testing.T) {
 			t.Errorf("%s:\n got %+v\nwant %+v", tt.state, cr, want)
 		}
 	}
+
+	// While GitLab checks again whether the merge request can be merged, its
+	// has_conflicts is false whatever the outcome will be. That is "not
+	// known" on an open merge request.
+	const checking = `{"iid":7,"state":%q,"sha":"abc","has_conflicts":%t,"merge_status":%q,"source_project_id":10,"target_project_id":10}`
+	for _, tt := range []struct {
+		state, status     string
+		conflict, unknown bool
+	}{
+		{"opened", "unchecked", false, true},
+		{"opened", "checking", false, true},
+		{"opened", "cannot_be_merged_recheck", false, true},
+		{"opened", "can_be_merged", false, false},
+		{"opened", "cannot_be_merged", true, false},
+		{"merged", "unchecked", false, false},
+	} {
+		g := newGL(t)
+		g.on("GET "+mrAPI, reply(200, fmt.Sprintf(checking, tt.state, tt.conflict, tt.status)))
+		cr, err := g.GetChange(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cr.HasConflicts != tt.conflict || cr.ConflictsUnknown != tt.unknown {
+			t.Errorf("%s %s: conflicts %v, unknown %v", tt.state, tt.status, cr.HasConflicts, cr.ConflictsUnknown)
+		}
+	}
 }
 
 func TestSelfCached(t *testing.T) {

@@ -29,6 +29,7 @@ type mergeRequest struct {
 	Draft           bool     `json:"draft"`
 	WorkInProgress  bool     `json:"work_in_progress"`
 	HasConflicts    bool     `json:"has_conflicts"`
+	MergeStatus     string   `json:"merge_status"`
 	SourceBranch    string   `json:"source_branch"`
 	TargetBranch    string   `json:"target_branch"`
 	SourceProjectID int      `json:"source_project_id"`
@@ -126,6 +127,14 @@ func (c *Client) GetChange(ctx context.Context, ref forge.ChangeRef) (forge.Chan
 		cr.State = forge.StateOpen
 	case "merged":
 		cr.State = forge.StateMerged
+	}
+	// GitLab works out again whether the merge request can be merged, after
+	// either branch has moved, and answers has_conflicts false until it has.
+	// That is "not known", not "no conflicts".
+	switch mr.MergeStatus {
+	case "unchecked", "checking", "cannot_be_merged_recheck":
+		cr.HasConflicts = false
+		cr.ConflictsUnknown = mr.State == "opened"
 	}
 	for _, r := range mr.Reviewers {
 		cr.Reviewers = append(cr.Reviewers, r.Username)
