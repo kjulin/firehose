@@ -32,7 +32,7 @@ type ReviewResult struct {
 	Findings []forge.Finding `json:"findings"`
 }
 
-// StewardResult is the steward's answer. Move is fix, propose or escalate.
+// StewardResult is the steward's answer. Move is fix or escalate.
 type StewardResult struct {
 	Move          string `json:"move"`
 	Summary       string `json:"summary"`

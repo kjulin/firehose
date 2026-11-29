@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -110,7 +109,7 @@ func newEnv(t *testing.T, edit func(dir string)) *env {
 
 	e.runner = &fakerunner.Runner{Script: map[runner.Role][]fakerunner.Response{
 		runner.RoleReviewer: {{Output: map[string]any{"summary": "fine", "findings": []any{}}}},
-		runner.RoleSteward:  {{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}}},
+		runner.RoleSteward:  {{Output: map[string]any{"move": "escalate", "summary": "cannot fix it", "commit_message": ""}}},
 		runner.RoleApprover: {{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false}}},
 	}}
 	live := false
@@ -157,7 +156,21 @@ func (e *env) calls(role runner.Role) int {
 	return n
 }
 
-func (e *env) steward(rs ...fakerunner.Response) { e.runner.Script[runner.RoleSteward] = rs }
+// steward scripts the steward. It only runs for a commit that is not ready,
+// so the approver rejects with something fixable once for each response, and
+// approves after that.
+func (e *env) steward(rs ...fakerunner.Response) {
+	e.runner.Script[runner.RoleSteward] = rs
+	var as []fakerunner.Response
+	for range rs {
+		as = append(as, rejection)
+	}
+	e.runner.Script[runner.RoleApprover] = append(as, approval)
+}
+
+var approval = fakerunner.Response{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false}}
+
+var rejection = fakerunner.Response{Output: map[string]any{"verdict": "reject", "reasons": []string{"src/a.txt:2 is wrong"}, "fixable": true}}
 
 func fixResponse(t *testing.T, rel, body string) fakerunner.Response {
 	return fakerunner.Response{
@@ -226,8 +239,7 @@ func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
 		},
 	}
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{look, look}
-	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"),
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
 
 	out := e.mustRun(Pushed)
 	e.forge.SetHead(out.NewSHA)
@@ -278,8 +290,7 @@ func lookingReviewer(e *env, n int) (prompts, since *[]string) {
 func TestReviewRoundAfterForcePushHasNoDiffSinceTheLastReview(t *testing.T) {
 	e := newEnv(t, nil)
 	prompts, since := lookingReviewer(e, 2)
-	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}},
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}})
 	e.mustRun(Escalated)
 
 	write(t, filepath.Join(e.seed, "src/a.txt"), "one\nrewritten\n")
@@ -307,8 +318,7 @@ func TestReviewRoundAfterForcePushHasNoDiffSinceTheLastReview(t *testing.T) {
 func TestReviewRoundDiffStartsAtTheClosestReviewedCommit(t *testing.T) {
 	e := newEnv(t, nil)
 	prompts, since := lookingReviewer(e, 3)
-	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"), fixResponse(t, "src/a.txt", "one\ntwo\nthree\nfour\n"),
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"), fixResponse(t, "src/a.txt", "one\ntwo\nthree\nfour\n"))
 
 	for i := range 2 {
 		out := e.mustRun(Pushed)
@@ -335,8 +345,7 @@ func TestReviewRoundDiffStartsAtTheClosestReviewedCommit(t *testing.T) {
 func TestReviewRoundAfterMergeOfTargetHasNoDiffSinceTheLastReview(t *testing.T) {
 	e := newEnv(t, nil)
 	prompts, since := lookingReviewer(e, 2)
-	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}},
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""}})
 	e.mustRun(Escalated)
 
 	git(t, e.seed, "checkout", "main")
@@ -369,8 +378,7 @@ func TestReviewRoundWithTruncatedDiffSinceTheLastReviewHasNone(t *testing.T) {
 	e := newEnv(t, nil)
 	prompts, since := lookingReviewer(e, 2)
 	big := strings.Repeat(strings.Repeat("x", 99)+"\n", workspace.MaxPatchBytes/100+100)
-	e.steward(fixResponse(t, "src/a.txt", big),
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.steward(fixResponse(t, "src/a.txt", big))
 
 	out := e.mustRun(Pushed)
 	e.forge.SetHead(out.NewSHA)
@@ -397,8 +405,7 @@ func TestReviewRoundAfterATruncatedReviewHasNoDiffSinceTheLastReview(t *testing.
 		write(t, filepath.Join(dir, "src/b.txt"), "unseen\n")
 	})
 	prompts, since := lookingReviewer(e, 2)
-	e.steward(fixResponse(t, "src/b.txt", "unseen\nmore\n"),
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	e.steward(fixResponse(t, "src/b.txt", "unseen\nmore\n"))
 
 	out := e.mustRun(Pushed)
 	e.forge.SetHead(out.NewSHA)
@@ -417,52 +424,26 @@ func TestReviewRoundAfterATruncatedReviewHasNoDiffSinceTheLastReview(t *testing.
 	}
 }
 
-// The approver gets the steward's proposal for the commit it judges; the
-// steward of a rejection round does not.
-func TestApproverGetsTheStewardsProposal(t *testing.T) {
+// The steward works from the approver's rejection, which it finds in the
+// work directory.
+func TestStewardGetsTheApproversRejection(t *testing.T) {
 	e := newEnv(t, nil)
-	var proposal string
-	var rejection bool
-	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
-		Output: map[string]any{"verdict": "reject", "reasons": []string{"no"}, "fixable": true},
+	var got bool
+	e.steward(fakerunner.Response{
+		Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
 		Do: func(task runner.Task) error {
-			var rec struct {
-				Move, Summary string
-			}
-			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "steward.json"))
-			if err == nil {
-				err = json.Unmarshal(b, &rec)
-			}
-			proposal = rec.Move + ": " + rec.Summary
-			if err == nil && !strings.Contains(task.Prompt, "work/steward.json") {
-				err = errors.New("steward.json is not in the run context")
-			}
-			return err
+			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "approver.json"))
+			got = err == nil && strings.Contains(string(b), `"verdict": "reject"`) && strings.Contains(string(b), "src/a.txt:2 is wrong") &&
+				strings.Contains(task.Prompt, "work/approver.json")
+			return nil
 		},
-	}}
-	e.steward(
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "open: minor X, effect Y", "commit_message": ""}},
-		fakerunner.Response{
-			Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
-			Do: func(task runner.Task) error {
-				// An error returned here would only become the escalation
-				// that this test expects anyway. The steward of the second
-				// round finds the rejection where the approver left it.
-				b, err := os.ReadFile(filepath.Join(task.Dir, "work", "approver.json"))
-				rejection = err == nil && strings.Contains(string(b), `"verdict": "reject"`) && strings.Contains(task.Prompt, "work/approver.json")
-				return nil
-			},
-		},
-	)
+	})
 	e.mustRun(Escalated)
-	if proposal != "propose: open: minor X, effect Y" {
-		t.Errorf("steward.json = %q", proposal)
+	if e.calls(runner.RoleApprover) != 1 || e.calls(runner.RoleSteward) != 1 {
+		t.Fatalf("approver %d steward %d", e.calls(runner.RoleApprover), e.calls(runner.RoleSteward))
 	}
-	if e.calls(runner.RoleSteward) != 2 {
-		t.Fatalf("steward calls %d", e.calls(runner.RoleSteward))
-	}
-	if !rejection {
-		t.Error("the steward of the rejection round did not get the approver's rejection")
+	if !got {
+		t.Error("the steward did not get the approver's rejection")
 	}
 }
 
@@ -496,8 +477,8 @@ func TestStewardFixIsCommittedAndPushed(t *testing.T) {
 	if !strings.Contains(msg, "Fix thing") || !strings.Contains(msg, stewardTrailer+": round 1") {
 		t.Fatalf("commit message %q", msg)
 	}
-	if e.calls(runner.RoleApprover) != 0 || len(e.forge.Approved) != 0 {
-		t.Fatal("approver ran after a fix")
+	if e.calls(runner.RoleApprover) != 1 || len(e.forge.Approved) != 0 {
+		t.Fatal("the approver must run once, before the fix, and approve nothing")
 	}
 }
 
@@ -551,8 +532,8 @@ func TestFixRoundsAreCapped(t *testing.T) {
 	})
 	e.steward(fixResponse(t, "src/a.txt", "again\n"))
 	out := e.mustRun(Escalated)
-	if !strings.Contains(out.Reason, "rounds exhausted") {
-		t.Fatalf("reason %q", out.Reason)
+	if !strings.Contains(out.Reason, "rounds exhausted") || e.calls(runner.RoleSteward) != 0 {
+		t.Fatalf("reason %q, steward calls %d", out.Reason, e.calls(runner.RoleSteward))
 	}
 }
 
@@ -607,12 +588,15 @@ func TestAgentPassCanOnlyRaise(t *testing.T) {
 	}
 }
 
-func TestRedCIBlocksApprovalWithoutCallingApprover(t *testing.T) {
+func TestFailedCIGoesToTheStewardWithoutTheApprover(t *testing.T) {
 	e := newEnv(t, nil)
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRed, PipelineID: "1", FailedJobs: []forge.FailedJob{{Name: "unit", Log: "boom"}}}}
 	out := e.mustRun(Escalated)
-	if e.calls(runner.RoleApprover) != 0 || !strings.Contains(out.Reason, "CI is red") {
-		t.Fatalf("approver calls %d, reason %q", e.calls(runner.RoleApprover), out.Reason)
+	if e.calls(runner.RoleApprover) != 0 || e.calls(runner.RoleSteward) != 1 || !strings.Contains(out.Reason, "steward: cannot fix it") {
+		t.Fatalf("approver calls %d, steward calls %d, reason %q", e.calls(runner.RoleApprover), e.calls(runner.RoleSteward), out.Reason)
+	}
+	if lines := strings.Join(e.log.Lines(), "\n"); !strings.Contains(lines, "gate: not ready: CI failed") {
+		t.Fatalf("log:\n%s", lines)
 	}
 }
 
@@ -1044,18 +1028,18 @@ func (e *env) statuses() []string {
 func TestCommitStatusFollowsTheRun(t *testing.T) {
 	stages := func(e *env, last ...string) []string {
 		h := short(e.head)
-		return append([]string{h + " pending: classifying", h + " pending: reviewing", h + " pending: waiting for CI", h + " pending: steward is working"}, last...)
+		return append([]string{h + " pending: classifying", h + " pending: reviewing", h + " pending: waiting for CI", h + " pending: approver is judging"}, last...)
 	}
 	t.Run("merged", func(t *testing.T) {
 		e := newEnv(t, nil)
 		e.mustRun(Merged)
 		h := short(e.head)
-		if got, want := e.statuses(), stages(e, h+" pending: approver is judging", h+" success: approved and merged"); !slices.Equal(got, want) {
+		if got, want := e.statuses(), stages(e, h+" success: approved and merged"); !slices.Equal(got, want) {
 			t.Errorf("statuses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 		// Done for this commit: a second run writes nothing.
 		e.mustRun(Skipped)
-		if n := len(e.forge.Statuses); n != 6 {
+		if n := len(e.forge.Statuses); n != 5 {
 			t.Errorf("%d statuses after the second run", n)
 		}
 	})
@@ -1072,7 +1056,7 @@ func TestCommitStatusFollowsTheRun(t *testing.T) {
 		e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "Decide whether to keep the cache.", "commit_message": ""}})
 		e.mustRun(Escalated)
 		h := short(e.head)
-		if got, want := e.statuses(), stages(e, h+" pending: waiting for a person: steward: Decide whether to keep the cache."); !slices.Equal(got, want) {
+		if got, want := e.statuses(), stages(e, h+" pending: steward is working", h+" pending: waiting for a person: steward: Decide whether to keep the cache."); !slices.Equal(got, want) {
 			t.Errorf("statuses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 	})
@@ -1081,7 +1065,7 @@ func TestCommitStatusFollowsTheRun(t *testing.T) {
 		e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
 		out := e.mustRun(Pushed)
 		// The line is on the commit that was worked on; the new one starts clean.
-		if got, want := e.statuses(), stages(e, short(e.head)+" success: fix pushed, continues on "+short(out.NewSHA)); !slices.Equal(got, want) {
+		if got, want := e.statuses(), stages(e, short(e.head)+" pending: steward is working", short(e.head)+" success: fix pushed, continues on "+short(out.NewSHA)); !slices.Equal(got, want) {
 			t.Errorf("statuses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 	})
@@ -1167,8 +1151,10 @@ func TestUnresolvedHumanThreadBlocksApproval(t *testing.T) {
 	e := newEnv(t, nil)
 	e.forge.AddThread("bob", "please rename this", false)
 	e.mustRun(Escalated)
-	if e.calls(runner.RoleApprover) != 0 {
-		t.Fatal("approver ran")
+	// The thread is the steward's to answer; no approver is needed to say
+	// that the commit is not ready.
+	if e.calls(runner.RoleApprover) != 0 || e.calls(runner.RoleSteward) != 1 {
+		t.Fatalf("approver %d steward %d", e.calls(runner.RoleApprover), e.calls(runner.RoleSteward))
 	}
 }
 
@@ -1178,43 +1164,75 @@ func TestDraftBlocksApproval(t *testing.T) {
 	e.mustRun(Escalated)
 }
 
-func TestFixableRejectionGivesStewardOneMoreRound(t *testing.T) {
+func TestFixableRejectionGoesToTheSteward(t *testing.T) {
 	e := newEnv(t, nil)
-	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{Output: map[string]any{"verdict": "reject", "reasons": []string{"test was deleted"}, "fixable": true}}}
-	e.steward(
-		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "ok", "commit_message": ""}},
-		fakerunner.Response{
-			Output: map[string]any{"move": "fix", "summary": "restored", "commit_message": "Restore test"},
-			Do: func(task runner.Task) error {
-				if _, err := os.Stat(filepath.Join(task.Dir, "work", "approver.json")); err != nil {
-					return err
-				}
-				write(t, filepath.Join(task.Dir, "repo", "src/a.txt"), "restored\n")
-				return nil
-			},
+	e.steward(fakerunner.Response{
+		Output: map[string]any{"move": "fix", "summary": "restored", "commit_message": "Restore test"},
+		Do: func(task runner.Task) error {
+			if _, err := os.Stat(filepath.Join(task.Dir, "work", "approver.json")); err != nil {
+				return err
+			}
+			write(t, filepath.Join(task.Dir, "repo", "src/a.txt"), "restored\n")
+			return nil
 		},
-	)
+	})
 	e.mustRun(Pushed)
-	if e.calls(runner.RoleSteward) != 2 || e.calls(runner.RoleApprover) != 1 {
+	if e.calls(runner.RoleSteward) != 1 || e.calls(runner.RoleApprover) != 1 {
 		t.Fatalf("steward %d approver %d", e.calls(runner.RoleSteward), e.calls(runner.RoleApprover))
 	}
 }
 
-func TestSecondProposalAfterRejectionEscalates(t *testing.T) {
+// The steward has two moves. Anything else, such as the proposal it could
+// make before the approver came first, is not a valid answer.
+func TestStewardCannotProposeApproval(t *testing.T) {
 	e := newEnv(t, nil)
-	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{Output: map[string]any{"verdict": "reject", "reasons": []string{"no"}, "fixable": true}}}
-	e.mustRun(Escalated)
-	if e.calls(runner.RoleApprover) != 1 {
-		t.Fatalf("approver calls %d", e.calls(runner.RoleApprover))
+	e.steward(fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+	out := e.mustRun(Escalated)
+	if !strings.Contains(out.Reason, "invalid result") || len(e.forge.Approved) != 0 {
+		t.Fatalf("reason %q, approved %v", out.Reason, e.forge.Approved)
 	}
+}
+
+// Without a fix round left, or with fixes switched off, no steward is paid
+// for: the reason goes straight to a person.
+func TestStewardIsNotAskedWhenItCouldNotPush(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Change.HasConflicts = true
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRed, PipelineID: "1"}}
+	out := e.mustRun(Escalated)
+	if e.calls(runner.RoleSteward) != 0 || e.calls(runner.RoleApprover) != 0 {
+		t.Fatalf("steward %d approver %d", e.calls(runner.RoleSteward), e.calls(runner.RoleApprover))
+	}
+	if want := "not ready to merge: CI failed; no fix by the steward: merge request has conflicts"; out.Reason != want {
+		t.Fatalf("reason %q, want %q", out.Reason, want)
+	}
+}
+
+// Where only a person can approve, the approver is still asked: its
+// rejection gives the steward work, and its approval is passed on as advice.
+func TestApproverIsAdvisoryOnADraft(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.Change.Draft = true
+	out := e.mustRun(Escalated)
+	if want := "not eligible for approval: merge request is a draft; firehose's approver would approve"; out.Reason != want {
+		t.Fatalf("reason %q, want %q", out.Reason, want)
+	}
+	if e.calls(runner.RoleApprover) != 1 || e.calls(runner.RoleSteward) != 0 || len(e.forge.Approved) != 0 {
+		t.Fatalf("approver %d steward %d approved %v", e.calls(runner.RoleApprover), e.calls(runner.RoleSteward), e.forge.Approved)
+	}
+
+	e = newEnv(t, nil)
+	e.forge.Change.Draft = true
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
+	e.mustRun(Pushed)
 }
 
 func TestNonFixableRejectionEscalates(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{Output: map[string]any{"verdict": "reject", "reasons": []string{"product decision"}, "fixable": false}}}
 	e.mustRun(Escalated)
-	if e.calls(runner.RoleSteward) != 1 {
-		t.Fatal("steward was run again after a non-fixable rejection")
+	if e.calls(runner.RoleSteward) != 0 {
+		t.Fatal("steward ran after a non-fixable rejection")
 	}
 }
 
@@ -1222,6 +1240,9 @@ func TestInvalidAgentResultEscalatesAndNeverApproves(t *testing.T) {
 	for _, role := range []runner.Role{runner.RoleReviewer, runner.RoleSteward, runner.RoleApprover} {
 		t.Run(string(role), func(t *testing.T) {
 			e := newEnv(t, nil)
+			if role == runner.RoleSteward {
+				e.runner.Script[runner.RoleApprover] = []fakerunner.Response{rejection}
+			}
 			e.runner.Script[role] = []fakerunner.Response{{Output: map[string]any{"verdict": "approve!!", "nonsense": true}}}
 			e.mustRun(Escalated)
 			if len(e.forge.Approved) != 0 {
@@ -1246,6 +1267,7 @@ func TestReviewRunsOncePerSHA(t *testing.T) {
 		map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
 	}}}}
 	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
+	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{rejection} // in both runs
 	e.mustRun(Escalated)
 	e.mustRun(Escalated)
 	if e.calls(runner.RoleReviewer) != 1 {
@@ -1434,7 +1456,7 @@ func TestDryRunWithLocalPolicyIgnoresEnabledWhen(t *testing.T) {
 
 func TestDryRunWritesNothing(t *testing.T) {
 	for name, steward := range map[string]fakerunner.Response{
-		"propose":  {Output: map[string]any{"move": "propose", "summary": "ready", "commit_message": ""}},
+		"approve":  {}, // the approver approves and no steward runs
 		"fix":      fixResponse(t, "src/a.txt", "fixed\n"),
 		"escalate": {Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}},
 	} {
@@ -1445,7 +1467,9 @@ func TestDryRunWritesNothing(t *testing.T) {
 			e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"summary": "one issue", "findings": []any{
 				map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong thing", "body": "It is wrong."},
 			}}}}
-			e.steward(steward)
+			if name != "approve" {
+				e.steward(steward)
+			}
 			out, err := e.run()
 			if err != nil {
 				t.Fatal(err)
@@ -1469,7 +1493,6 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 		return "name: " + name + "\nfiles: [src/a.txt]\nexpect: {tier: " + tier + ", fired: [default]}\n"
 	}
 	edited := testPolicy + "\n# edited\n"
-	propose := fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "ready", "commit_message": ""}}
 	for _, tc := range []struct {
 		name             string
 		edit             func(dir string)
@@ -1510,7 +1533,6 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, tc.edit)
-			e.steward(propose)
 			out := e.mustRun(Escalated)
 			pc := e.state().Policy
 			if pc == nil || pc.OK != tc.ok || !strings.Contains(pc.Summary, tc.summary) {
@@ -1535,7 +1557,6 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 
 	// A change that leaves the policy alone is not checked.
 	e := newEnv(t, nil)
-	e.steward(propose)
 	e.mustRun(Merged)
 	if e.state().Policy != nil {
 		t.Fatalf("unexpected policy check: %+v", e.state().Policy)

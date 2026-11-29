@@ -169,7 +169,8 @@ func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Com
 		Use:   "run <merge request URL>",
 		Short: "Run one iteration on a merge request",
 		Long: `Run one iteration on a merge request: classify and review, wait for CI,
-then let the steward fix, propose approval or escalate.
+then approve and merge if the approver finds the commit ready, or else let
+the steward fix it or hand it to a person.
 
 Exit codes: 0 approved, merged or skipped; 10 run again, because the steward
 pushed a fix or the head commit changed during the run; 20 escalated to a

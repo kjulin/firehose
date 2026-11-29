@@ -11,88 +11,138 @@ import (
 	"github.com/kjulin/firehose/internal/runner"
 )
 
-const verdictApprove = "approve"
-
-// approver puts the steward's proposal before the gate and then before the
-// approver agent, and writes the verdict. The gate is deterministic: if a
-// hard condition fails, no agent is asked. It returns the verdict when the
-// pipeline goes on: an approval that counts, or a rejection the steward can
-// fix. Everything else ends the iteration with a person.
-func (it *iteration) approver() (verdict string, e *end) {
+// approver answers whether this commit is ready to merge, and writes the
+// verdict.
+//
+// The gate comes first and is deterministic. Failed CI or an open thread from
+// a person means not ready, and no agent is asked. Otherwise the approver
+// agent judges the commit. It returns true for an approval that counts, and
+// false when the commit is not ready and the steward may be able to change
+// that. Everything else ends the iteration with a person.
+func (it *iteration) approver() (ready bool, e *end) {
 	ev := it.Events
+	g, e := it.gate()
+	if e != nil {
+		return false, e
+	}
+	if len(g.work) > 0 {
+		ev.Infof("gate", "not ready: %s", strings.Join(g.work, "; "))
+		return false, nil
+	}
+	// The verdict is advisory when something only a person can change stands
+	// in the way. The approver is still asked: a rejection gives the steward
+	// work, and an approval tells the person what firehose thinks.
+	advisory := g.advisory()
+	if advisory != "" {
+		ev.Infof("gate", "%s: the approver's verdict is advisory", advisory)
+	} else {
+		ev.Infof("gate", "eligible: tier %s within the approve ceiling, CI %s, SHA %s", g.tier, g.ci, short(it.head))
+	}
+
+	it.status(forge.StatusPending, "approver is judging")
+	var answer roles.ApproverResult
+	if esc, err := it.agent(runner.RoleApprover, "approver", roles.Schema(runner.RoleApprover), &answer); err != nil {
+		return false, it.fail(err)
+	} else if esc != "" {
+		return false, it.needsPerson(esc)
+	}
+	rec := approverRec{Verdict: answer.Verdict, Reasons: orEmpty(answer.Reasons), Fixable: answer.Fixable, Advisory: advisory != ""}
+	if err := it.work.put(fileApprover, rec); err != nil {
+		return false, it.fail(err)
+	}
+	ev.Infof("approver", "verdict: %s%s", rec.Verdict, reasonsNote(rec.Reasons))
+
+	switch rec.Verdict {
+	case verdictApprove:
+		if advisory != "" {
+			return false, it.needsPerson(advisory + "; firehose's approver would approve")
+		}
+		return true, nil
+	case verdictReject:
+		if !rec.Fixable {
+			return false, it.needsPerson("approver rejected and a human decision is needed: " + strings.Join(rec.Reasons, "; "))
+		}
+		// To the steward, which finds the rejection in the work directory.
+		return false, it.checkpoint()
+	default:
+		return false, it.needsPerson("approver escalated: " + orDefault(strings.Join(rec.Reasons, "; "), "no reason given"))
+	}
+}
+
+const (
+	verdictApprove = "approve"
+	verdictReject  = "reject"
+)
+
+// gateResult is what the deterministic gate found in front of an approval.
+type gateResult struct {
+	// work lists what the steward can work on: failed CI, open threads from
+	// people. With any of these the commit is not ready, whatever an agent says.
+	work []string
+	// person lists what only a person can change: a draft, conflicts, no CI.
+	person []string
+	// aboveCeiling: the tier is above what firehose may approve, or approval
+	// is switched off for this merge request.
+	aboveCeiling bool
+	tier, ci     string
+}
+
+// blocked lists every condition that forbids an approval outright.
+func (g gateResult) blocked() []string {
+	return append(append([]string{}, g.work...), g.person...)
+}
+
+// advisory says why an approval would not count, or "" when it would.
+func (g gateResult) advisory() string {
+	switch {
+	case len(g.person) > 0:
+		return "not eligible for approval: " + strings.Join(g.person, "; ")
+	case g.aboveCeiling:
+		return fmt.Sprintf("tier %s needs a human approval", g.tier)
+	}
+	return ""
+}
+
+// gate applies eligibility to what the work directory holds.
+func (it *iteration) gate() (gateResult, *end) {
 	var mr mrRec
 	var cl classifyRec
 	var ci ciRec
 	var recs []commentRec
 	for name, v := range map[string]any{fileMR: &mr, fileClassify: &cl, fileCI: &ci, fileComments: &recs} {
 		if err := it.work.must(name, v); err != nil {
-			return "", it.fail(err)
+			return gateResult{}, it.fail(err)
 		}
 	}
-	hard, aboveCeiling := it.eligibility(mr, cl, ci, forgeComments(recs))
-	if len(hard) > 0 {
-		ev.Infof("gate", "not eligible for approval: %s", strings.Join(hard, "; "))
-		return "", it.needsPerson("not eligible for approval: " + strings.Join(hard, "; "))
-	}
-	approveCeil, _ := config.EffectiveCeilings(it.policy, it.Operator)
-	if aboveCeiling {
-		ev.Infof("gate", "tier %s is above the approve ceiling (%s): the approver's verdict is advisory", cl.Tier, orDefault(approveCeil, "none"))
-	} else {
-		ev.Infof("gate", "eligible: tier %s within approve ceiling %s, CI %s, SHA %s", cl.Tier, approveCeil, ci.State, short(it.head))
-	}
-
-	it.status(forge.StatusPending, "approver is judging")
-	var answer roles.ApproverResult
-	if esc, err := it.agent(runner.RoleApprover, "approver", roles.Schema(runner.RoleApprover), &answer); err != nil {
-		return "", it.fail(err)
-	} else if esc != "" {
-		return "", it.needsPerson(esc)
-	}
-	rec := approverRec{Verdict: answer.Verdict, Reasons: orEmpty(answer.Reasons), Fixable: answer.Fixable, Advisory: aboveCeiling}
-	if err := it.work.put(fileApprover, rec); err != nil {
-		return "", it.fail(err)
-	}
-	ev.Infof("approver", "verdict: %s%s", rec.Verdict, reasonsNote(rec.Reasons))
-
-	switch rec.Verdict {
-	case verdictApprove:
-		if aboveCeiling {
-			return "", it.needsPerson(fmt.Sprintf("tier %s needs a human approval; firehose's approver would approve", cl.Tier))
-		}
-		return verdictApprove, nil
-	case "reject":
-		if !rec.Fixable {
-			return "", it.needsPerson("approver rejected and a human decision is needed: " + strings.Join(rec.Reasons, "; "))
-		}
-		// Back to the steward, which finds the rejection in the work directory.
-		return "reject", it.checkpoint()
-	default:
-		return "", it.needsPerson("approver escalated: " + orDefault(strings.Join(rec.Reasons, "; "), "no reason given"))
-	}
+	return it.eligibility(mr, cl, ci, forgeComments(recs)), nil
 }
 
-// eligibility is the deterministic gate in front of the approver. hard lists
-// conditions that block approval outright; aboveCeiling means only the tier
-// ceiling stands in the way, so the approver may still give an advisory verdict.
-func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []forge.Comment) (hard []string, aboveCeiling bool) {
-	if it.policy.RequireCIGreen() && ci.State != string(forge.CIGreen) {
-		hard = append(hard, fmt.Sprintf("CI is %s, not green", ci.State))
-	}
-	if cl.Policy != nil && !cl.Policy.OK {
-		hard = append(hard, "the changed firehose policy does not pass its own checks")
-	}
-	if mr.Draft {
-		hard = append(hard, "merge request is a draft")
-	}
-	if mr.HasConflicts {
-		hard = append(hard, "merge request has conflicts")
+// eligibility is the deterministic gate in front of an approval.
+func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []forge.Comment) gateResult {
+	g := gateResult{tier: cl.Tier, ci: ci.State}
+	switch {
+	case ci.State == string(forge.CIRed):
+		// Failed CI is the steward's to fix even where the policy does not
+		// require green CI for an approval.
+		g.work = append(g.work, "CI failed")
+	case it.policy.RequireCIGreen() && ci.State != string(forge.CIGreen):
+		g.person = append(g.person, fmt.Sprintf("CI is %s, not green", ci.State))
 	}
 	if n := len(unresolvedHumanThreads(comments, it.self)); n > 0 {
-		hard = append(hard, fmt.Sprintf("%d unresolved review thread(s) from people", n))
+		g.work = append(g.work, fmt.Sprintf("%d unresolved review thread(s) from people", n))
+	}
+	if cl.Policy != nil && !cl.Policy.OK {
+		g.person = append(g.person, "the changed firehose policy does not pass its own checks")
+	}
+	if mr.Draft {
+		g.person = append(g.person, "merge request is a draft")
+	}
+	if mr.HasConflicts {
+		g.person = append(g.person, "merge request has conflicts")
 	}
 	approveCeil, _ := config.EffectiveCeilings(it.policy, it.Operator)
-	aboveCeiling = mr.SwitchedOff.NoApprove || !it.policy.WithinCeiling(cl.Tier, approveCeil)
-	return
+	g.aboveCeiling = mr.SwitchedOff.NoApprove || !it.policy.WithinCeiling(cl.Tier, approveCeil)
+	return g
 }
 
 // approveAndMerge stamps the approval and merges when the tier allows it.
@@ -131,8 +181,9 @@ func (it *iteration) approveAndMerge() *end {
 	if e != nil {
 		return e
 	}
-	hard, above := it.eligibility(mr, cl, ci, comments)
-	if above {
+	g := it.eligibility(mr, cl, ci, comments)
+	hard := g.blocked()
+	if g.aboveCeiling {
 		hard = append(hard, "approval was switched off for this merge request")
 	}
 	if len(hard) > 0 {

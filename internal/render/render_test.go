@@ -45,7 +45,7 @@ func TestStatusCommentIsShortWhateverTheAgentsWrote(t *testing.T) {
 	vis := visible(body)
 	want := "### Firehose · `abc12345` · ESCALATED\n" +
 		"steward: the fix needs a denied path\n" +
-		"tier **high** · review: 2 findings (1 major, 1 nit) · steward: escalate · approver: reject"
+		"tier **high** · review: 2 findings (1 major, 1 nit) · approver: reject · steward: escalate"
 	if vis != want {
 		t.Fatalf("visible part:\n%s\nwant:\n%s", vis, want)
 	}
@@ -214,7 +214,7 @@ func TestUnclosedCodeBlockIsClosed(t *testing.T) {
 	s := full()
 	s.StewardSummary = "I ran:\n```\ngo test ./..."
 	body := StatusComment(s)
-	steward := body[strings.Index(body, "<summary>Steward</summary>"):strings.Index(body, "<summary>Approver</summary>")]
+	steward := body[strings.Index(body, "<summary>Steward</summary>"):]
 	if strings.Count(steward, "```") != 2 || !strings.Contains(steward, "```\n\n</details>") {
 		t.Errorf("steward section:\n%s", steward)
 	}
