@@ -468,3 +468,46 @@ func TestLoopOnceAndCancel(t *testing.T) {
 		t.Errorf("log:\n%s", got)
 	}
 }
+
+// A cron job has only the exit code to go by: with Once, a failed list,
+// check or run is an error. The long-running loop logs and goes on.
+func TestOnceReportsFailures(t *testing.T) {
+	// Nothing failed, whatever the results were.
+	ops := newOps(2)
+	ops.result[mr(2)] = func(int) (core.Outcome, error) { return core.Outcome{Result: core.Skipped}, nil }
+	if err := Loop(context.Background(), Config{Once: true}, ops); err != nil {
+		t.Fatalf("no failure: %v", err)
+	}
+
+	// A failed run; the other merge request is still handled.
+	ops = newOps(2)
+	ops.result[mr(1)] = func(int) (core.Outcome, error) { return core.Outcome{}, errors.New("boom") }
+	err := Loop(context.Background(), Config{Once: true}, ops)
+	if err == nil || !strings.Contains(err.Error(), "1 of the steps above failed") {
+		t.Fatalf("failed run: err = %v", err)
+	}
+	if ops.ran(mr(2)) != 1 {
+		t.Fatal("the other merge request was not handled")
+	}
+
+	// A failed list.
+	ops = newOps(1)
+	ops.listErr = errors.New("forge is down")
+	if err := Loop(context.Background(), Config{Once: true}, ops); err == nil {
+		t.Fatal("failed list: expected an error")
+	}
+
+	// Being stopped is not a failure.
+	ops = newOps(1)
+	ops.hold = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Loop(ctx, Config{Once: true}, ops) }()
+	for ops.ran(mr(1)) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("stopped: %v", err)
+	}
+}
