@@ -86,7 +86,9 @@ Common to every runner, and the user's to do or approve:
 
 Then, for a manual runner: the command is `firehose run <URL>`, run again after each push. Exit code 10 means another iteration is due, because the steward pushed a fix or the head commit changed during the run; 20 means it escalated to a human.
 
-For a watcher or CI job, follow `firehose watch --help` or the project README for this version.
+For a watcher: on the machine that will run it, as an account of its own, set `forge.token_command` (or the token variable) to the bot's token, then start `firehose watch <repository URL>`. It polls once a minute and runs an iteration on every merge request that is due. Keep it running with whatever the machine uses for services, for example a systemd unit; `firehose watch --once` suits a cron job. `firehose watch --help` has the details for this version.
+
+For a CI job, follow the project README for this version.
 
 ## Finish
 

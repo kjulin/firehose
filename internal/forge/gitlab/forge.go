@@ -86,6 +86,21 @@ func (c *Client) getMR(ctx context.Context, ref forge.ChangeRef) (mergeRequest, 
 // GetChange fetches the merge request. For a merge request from a fork it
 // also resolves the source project's path, which fails if the token cannot
 // see the fork.
+// ListOpen returns the open merge requests of the project.
+func (c *Client) ListOpen(ctx context.Context, project string) ([]forge.ChangeRef, error) {
+	mrs, err := list[struct {
+		IID int `json:"iid"`
+	}](ctx, c, projectPath(project)+"/merge_requests", url.Values{"state": {"opened"}})
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]forge.ChangeRef, 0, len(mrs))
+	for _, m := range mrs {
+		refs = append(refs, forge.ChangeRef{Project: project, IID: m.IID})
+	}
+	return refs, nil
+}
+
 func (c *Client) GetChange(ctx context.Context, ref forge.ChangeRef) (forge.ChangeRequest, error) {
 	mr, err := c.getMR(ctx, ref)
 	if err != nil {

@@ -91,7 +91,7 @@ func main() {
 		return config.LoadOperator(config.DefaultOperatorPath(), false)
 	}
 
-	root.AddCommand(runCmd(loadOp, hardenErr), statusCmd(loadOp), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr), skillCmd())
+	root.AddCommand(runCmd(loadOp, hardenErr), watchCmd(loadOp, hardenErr), statusCmd(loadOp), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr), skillCmd())
 
 	err := root.ExecuteContext(ctx)
 	var ee exitError
@@ -194,27 +194,6 @@ human; 1 error.`,
 			default:
 				return fmt.Errorf("--log-format must be text or json")
 			}
-			ws := &workspace.Manager{StateDir: s.op.StateDir}
-			logDir, err := ws.LogDir(s.ref.Project, s.ref.IID, time.Now())
-			if err != nil {
-				return err
-			}
-			logFile, err := os.OpenFile(filepath.Join(logDir, "run.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-			if err != nil {
-				return err
-			}
-			defer logFile.Close()
-			// The file always gets everything, whatever the terminal shows.
-			fileSink := &events.TextSink{W: logFile, Layout: "2006-01-02 15:04:05"}
-			ev := events.New(events.Multi{events.Leveled{Sink: sink, Max: level}, fileSink}, events.Verbose)
-			defer func() {
-				var ee exitError
-				if err != nil && !errors.As(err, &ee) {
-					fileSink.Emit(events.Event{Time: time.Now(), Step: "error", Msg: err.Error()})
-				}
-			}()
-			ev.Verbosef("firehose", "command: %s", strings.Join(os.Args, " "))
-			ev.Infof("firehose", "logs in %s", logDir)
 			var localPolicy []byte
 			if policyPath != "" {
 				if policyPath, err = filepath.Abs(policyPath); err != nil {
@@ -224,44 +203,10 @@ human; 1 error.`,
 					return err
 				}
 			}
-			if hardenErr != nil {
-				ev.Infof("firehose", "warning: could not protect this process from same-user reads: %v", hardenErr)
-			}
-			ev.Verbosef("firehose", "forge token from %s", s.source)
-
-			driver := claudecode.New(s.op.Claude.Path)
-			driver.StripEnv = tokenEnvNames(s.op)
-			driver.AllowUnixSockets = s.op.Sandbox.AllowUnixSockets
-			driver.StripVals = []string{s.token}
-
-			self, err := s.forge.Self(ctx)
-			if err != nil {
-				return err
-			}
-			if !s.op.ObserveMode() && (s.source == "glab" || s.source == "gh" || s.source == "git-credential") {
-				ev.Infof("firehose", "warning: acting with your personal login from %s (%s); approvals need a dedicated bot token", s.source, self)
-			}
-			out, err := core.Run(ctx, core.Deps{
-				Forge:       s.forge,
-				Runners:     map[string]runner.Runner{driver.Name(): driver},
-				Workspace:   ws,
-				LogDir:      logDir,
-				Operator:    s.op,
-				Events:      ev,
-				Scrubber:    secrets.NewScrubber(s.token),
-				CommitName:  "firehose",
-				CommitEmail: fmt.Sprintf("%s@users.noreply.%s", self, s.host),
-				ForgeHost:   s.host,
-				DenyRead:    denyRead(s.op),
-				KeepRun:     keep,
-				DryRun:      dryRun,
-
-				LocalPolicy:     localPolicy,
-				LocalPolicyPath: policyPath,
-			}, s.ref)
-			if out.RunDir != "" {
-				fmt.Fprintln(os.Stderr, "run directory kept: "+out.RunDir)
-			}
+			out, err := iterate(ctx, s, s.ref, iterateOpts{
+				terminal: events.Leveled{Sink: sink, Max: level}, hardenErr: hardenErr,
+				keep: keep, dryRun: dryRun, localPolicy: localPolicy, policyPath: policyPath,
+			})
 			if err != nil {
 				return err
 			}
@@ -279,6 +224,92 @@ human; 1 error.`,
 	cmd.Flags().BoolVar(&keep, "keep", false, "keep the run directory (checkout, context files, agent transcripts)")
 	cmd.MarkFlagsMutuallyExclusive("verbose", "quiet")
 	return cmd
+}
+
+// iterateOpts is what differs between the callers of iterate.
+type iterateOpts struct {
+	terminal  events.Sink // what the terminal shows; nil for nothing. The log file always gets everything.
+	hardenErr error
+	keep      bool
+	dryRun    bool
+
+	localPolicy []byte
+	policyPath  string
+}
+
+// iterate performs one iteration on ref with the session's forge and token:
+// it opens the log directory, sets up the agent runner and calls core.Run.
+func iterate(ctx context.Context, s *session, ref forge.ChangeRef, o iterateOpts) (out core.Outcome, err error) {
+	ws := &workspace.Manager{StateDir: s.op.StateDir}
+	logDir, err := ws.LogDir(ref.Project, ref.IID, time.Now())
+	if err != nil {
+		return out, err
+	}
+	logFile, err := os.OpenFile(filepath.Join(logDir, "run.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return out, err
+	}
+	defer logFile.Close()
+	// The file always gets everything, whatever the terminal shows.
+	fileSink := &events.TextSink{W: logFile, Layout: "2006-01-02 15:04:05"}
+	sinks := events.Multi{fileSink}
+	if o.terminal != nil {
+		sinks = events.Multi{o.terminal, fileSink}
+	}
+	ev := events.New(sinks, events.Verbose)
+	defer func() {
+		var ee exitError
+		if err != nil && !errors.As(err, &ee) {
+			fileSink.Emit(events.Event{Time: time.Now(), Step: "error", Msg: err.Error()})
+		}
+	}()
+	ev.Verbosef("firehose", "command: %s", strings.Join(os.Args, " "))
+	ev.Infof("firehose", "logs in %s", logDir)
+	if o.hardenErr != nil {
+		ev.Infof("firehose", "warning: could not protect this process from same-user reads: %v", o.hardenErr)
+	}
+	ev.Verbosef("firehose", "forge token from %s", s.source)
+
+	driver := claudecode.New(s.op.Claude.Path)
+	driver.StripEnv = tokenEnvNames(s.op)
+	driver.AllowUnixSockets = s.op.Sandbox.AllowUnixSockets
+	driver.StripVals = []string{s.token}
+
+	self, err := s.forge.Self(ctx)
+	if err != nil {
+		return out, err
+	}
+	if !s.op.ObserveMode() && personalLogin(s.source) {
+		ev.Infof("firehose", "warning: acting with your personal login from %s (%s); approvals need a dedicated bot token", s.source, self)
+	}
+	out, err = core.Run(ctx, core.Deps{
+		Forge:       s.forge,
+		Runners:     map[string]runner.Runner{driver.Name(): driver},
+		Workspace:   ws,
+		LogDir:      logDir,
+		Operator:    s.op,
+		Events:      ev,
+		Scrubber:    secrets.NewScrubber(s.token),
+		CommitName:  "firehose",
+		CommitEmail: fmt.Sprintf("%s@users.noreply.%s", self, s.host),
+		ForgeHost:   s.host,
+		DenyRead:    denyRead(s.op),
+		KeepRun:     o.keep,
+		DryRun:      o.dryRun,
+
+		LocalPolicy:     o.localPolicy,
+		LocalPolicyPath: o.policyPath,
+	}, ref)
+	if out.RunDir != "" {
+		fmt.Fprintln(os.Stderr, "run directory kept: "+out.RunDir)
+	}
+	return out, err
+}
+
+// personalLogin reports whether the token came from a person's own login
+// rather than from a variable or command set up for firehose.
+func personalLogin(source string) bool {
+	return source == "glab" || source == "gh" || source == "git-credential"
 }
 
 // tokenEnvNames are the environment variables never passed to an agent: the

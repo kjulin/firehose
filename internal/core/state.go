@@ -74,6 +74,8 @@ type State struct {
 	Observe    bool         `json:"observe,omitempty"`
 	CostUSD    float64      `json:"cost_usd,omitempty"`
 	Superseded bool         `json:"superseded,omitempty"`
+	Input      string       `json:"input,omitempty"` // hash of what the finished run saw; see due.go
+	CI         string       `json:"ci,omitempty"`    // CI state the run ended with; empty if it never looked
 }
 
 // loadStates returns the state of every SHA recorded on the MR by self.

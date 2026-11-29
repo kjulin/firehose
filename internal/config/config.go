@@ -305,6 +305,12 @@ type Operator struct {
 	} `yaml:"claude"`
 	EscalationHook string `yaml:"escalation_hook"`
 	StateDir       string `yaml:"state_dir"`
+	// Watch is for "firehose watch"; its flags and arguments take precedence.
+	Watch struct {
+		Repos    []string `yaml:"repos"`    // web addresses of the repositories to poll
+		Interval Duration `yaml:"interval"` // time between polls; default 1m
+		Parallel int      `yaml:"parallel"` // iterations running at once; default 2
+	} `yaml:"watch"`
 }
 
 // DefaultOperatorPath is $FIREHOSE_CONFIG or ~/.config/firehose/config.yml.

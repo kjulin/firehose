@@ -116,9 +116,11 @@ type iteration struct {
 	remote    forge.GitRemote
 	base      string
 	st        *State
-	prior     float64 // spend recorded on other SHAs of this MR
-	statusSet bool    // a commit status was written for this commit, so the run must leave a final one
-	round     int     // which review of this MR this is, counting reviews of earlier commits; 1 for the first
+	prior     float64         // spend recorded on other SHAs of this MR
+	seen      []forge.Comment // the comments as last read
+	ciSeen    forge.CIState   // the CI state as last read; empty before the CI wait
+	statusSet bool            // a commit status was written for this commit, so the run must leave a final one
+	round     int             // which review of this MR this is, counting reviews of earlier commits; 1 for the first
 	over      Overrides
 	observe   bool
 	started   time.Time
@@ -353,6 +355,7 @@ func (it *iteration) iterate() (Outcome, error) {
 	if err != nil {
 		return out, err
 	}
+	it.seen = comments
 	if it.over, err = parseOverrides(ctx, it.Forge, cr, comments, it.self); err != nil {
 		return out, err
 	}
@@ -502,11 +505,13 @@ func (it *iteration) iterate() (Outcome, error) {
 	if err != nil {
 		return out, err
 	}
+	it.ciSeen = ci.State
 
 	// Humans may have commented while CI ran.
 	if comments, err = it.Forge.ListComments(ctx, it.ref); err != nil {
 		return out, err
 	}
+	it.seen = comments
 	if it.cr, err = it.Forge.GetChange(ctx, it.ref); err != nil {
 		return out, err
 	}
@@ -784,6 +789,7 @@ func (it *iteration) approve(out Outcome, ci forge.CIStatus, tier, mergeCeil str
 	if err != nil {
 		return out, err
 	}
+	it.seen = comments
 	it.cr = live
 	// A command whose author cannot be verified stops the approval: it may be
 	// an "off" from someone who is allowed to set it.
@@ -896,6 +902,8 @@ func (it *iteration) escalate(out Outcome, reason string) (Outcome, error) {
 // finish records the result in the status comment.
 func (it *iteration) finish(out Outcome) error {
 	it.st.Result, it.st.Reason, it.st.Observe = out.Result, out.Reason, it.observe
+	// What this run saw, so that a watcher starts another only when it changed.
+	it.st.Input, it.st.CI = input(it.cr, it.seen, it.self), string(it.ciSeen)
 	return it.save()
 }
 

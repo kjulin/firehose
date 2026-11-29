@@ -151,6 +151,10 @@ type Forge interface {
 	Self(ctx context.Context) (string, error)
 
 	GetChange(ctx context.Context, ref ChangeRef) (ChangeRequest, error)
+
+	// ListOpen returns the open change requests of a project, in no
+	// particular order. It is what the watcher polls.
+	ListOpen(ctx context.Context, project string) ([]ChangeRef, error)
 	ListComments(ctx context.Context, ref ChangeRef) ([]Comment, error)
 
 	// UpsertComment creates or updates the single comment authored by Self
