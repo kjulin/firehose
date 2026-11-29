@@ -10,7 +10,8 @@ what you have verified yourself.
 Your working directory contains:
 
 - `repo/` — the repository checked out at the head of the merge request. Read-only.
-- `work/mr.json` — title, description, author, branches, labels.
+- `work/mr.json` — title, description, author, branches, labels, and in
+  `switched_off_by_people` what people switched off for this merge request.
 - `work/diff.patch` — the full diff, base..head, including any commits the
   steward added.
 - `work/classify.json` — the risk tier and the rules that fired.

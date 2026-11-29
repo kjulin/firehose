@@ -75,6 +75,13 @@ func (it *iteration) steward() (move string, e *end) {
 	if err := it.run.Reset(ctx); err != nil {
 		return "", it.fail(err)
 	}
+	// The record must not list edits that were just discarded.
+	if len(changed) > 0 {
+		rec.Changed = []string{}
+		if err := it.work.put(fileSteward, rec); err != nil {
+			return "", it.fail(err)
+		}
+	}
 	return movePropose, nil
 }
 

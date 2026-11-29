@@ -21,9 +21,9 @@ import (
 // stage made of it, and the state firehose keeps on the merge request is
 // these files, stored at the end of a run and restored at the start.
 //
-// Nothing but firehose may write there: the steward's sandbox allows writes
-// to the checkout only, and the other agents have no write tools. That is not
-// taken on trust. Firehose notes a checksum of every file it writes and
+// Nothing but firehose may write there, but that is not enforced: the
+// steward's sandbox can write the run directory, work/ included. So firehose
+// does not take the files on trust. It notes a checksum of every file it writes and
 // checks it whenever it reads one back, and before every agent it checks the
 // whole directory. A file that changed, vanished or appeared stops the run.
 
@@ -141,6 +141,11 @@ func (w *workdir) names() []string {
 
 // verify checks that the directory holds exactly what firehose wrote.
 func (w *workdir) verify() error {
+	if fi, err := os.Lstat(w.run.Work); err != nil {
+		return fmt.Errorf("work/ cannot be read: %w", err)
+	} else if !fi.IsDir() {
+		return errors.New("work/ was replaced by something that is not a directory; refusing to go on")
+	}
 	entries, err := os.ReadDir(w.run.Work)
 	if err != nil {
 		return fmt.Errorf("work/ cannot be read: %w", err)

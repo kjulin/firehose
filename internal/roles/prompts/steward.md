@@ -11,7 +11,7 @@ Your working directory contains:
 
 - `repo/` — the repository checked out at the head of the merge request. You
   may edit files here.
-- `work/mr.json` — title, description, author, branches, labels.
+- `work/mr.json` — title, description, author, branches, labels, `switched_off_by_people`.
 - `work/diff.patch` — the full diff, base..head.
 - `work/classify.json` — the risk tier and the rules that fired.
 - `work/review.json` — the findings of this run's review.

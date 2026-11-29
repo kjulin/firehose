@@ -1401,6 +1401,25 @@ func TestLocalPolicyReplacesTargetBranch(t *testing.T) {
 	}
 }
 
+func TestPromptOverrideReadingContextStopsTheRun(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "reviewer.md"), "Read context/findings.json and context/mr.md.\n")
+	e := newEnv(t, nil)
+	e.deps.LocalPolicy = []byte("classifier: {rules: [{id: default, tier: low, when: 'true'}]}\nagents: {reviewer: {prompt: reviewer.md}}\n")
+	e.deps.LocalPolicyPath = filepath.Join(dir, "policy.yml")
+	out, err := e.run()
+	msg := out.Reason
+	if err != nil {
+		msg = err.Error()
+	}
+	if !strings.Contains(msg, "refers to context/") {
+		t.Fatalf("result %s, reason %q, err %v", out.Result, out.Reason, err)
+	}
+	if len(e.forge.Approved) != 0 {
+		t.Fatalf("approved %v", e.forge.Approved)
+	}
+}
+
 func TestDryRunWithLocalPolicyIgnoresEnabledWhen(t *testing.T) {
 	policy := []byte("enabled_when: 'labels.exists(l, l == \"firehose\")'\nclassifier: {rules: [{id: default, tier: low, when: 'true'}]}\n")
 	e := newEnv(t, nil)

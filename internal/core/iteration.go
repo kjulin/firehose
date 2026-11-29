@@ -210,6 +210,11 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 			return "", fmt.Errorf("agents.%s.prompt %s: %w", role, spec.Prompt, err)
 		}
 		prompt = string(b)
+		// The agents' inputs moved from context/ to work/. A prompt written for
+		// the old layout would send the agent to files that are not there.
+		if strings.Contains(prompt, "context/") {
+			return "", fmt.Errorf("agents.%s.prompt %s refers to context/, which was renamed to work/; update the prompt to read the files in work/", role, spec.Prompt)
+		}
 	}
 	// The agent reads the work directory as it is; it has to be what firehose
 	// wrote, whatever an earlier agent tried.
@@ -232,7 +237,9 @@ func (it *iteration) agent(role runner.Role, step string, schema json.RawMessage
 	if role == runner.RoleSteward {
 		t.Access = runner.SandboxedFull
 		t.Sandbox = runner.SandboxPolicy{
-			WritePaths: []string{it.run.Worktree}, // the checkout, and not the work directory
+			// The checkout. The sandbox also lets it write the run directory,
+			// work/ included; the checksums in work.go catch any change there.
+			WritePaths: []string{it.run.Worktree},
 			DenyRead:   it.DenyRead,
 			NetworkAllow: slices.DeleteFunc(slices.Clone(it.Operator.Sandbox.NetworkAllow), func(h string) bool {
 				return strings.EqualFold(h, it.ForgeHost) || strings.EqualFold(h, "api."+it.ForgeHost)

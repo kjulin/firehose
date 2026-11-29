@@ -308,6 +308,21 @@ func TestWriteWork(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w.Root, "x")); err == nil {
 		t.Error("write escaped the context directory")
 	}
+
+	// A work directory swapped for a symlink is never written through.
+	elsewhere := t.TempDir()
+	if err := os.RemoveAll(w.Work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, w.Work); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteWork("spend.json", []byte("x")); err == nil {
+		t.Error("WriteWork through a symlinked work directory succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "spend.json")); err == nil {
+		t.Error("write followed the symlinked work directory")
+	}
 }
 
 func TestCommit(t *testing.T) {

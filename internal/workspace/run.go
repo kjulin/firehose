@@ -48,6 +48,13 @@ func (w *Run) WriteWork(name string, data []byte) error {
 	if !filepath.IsLocal(name) || slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "..") {
 		return fmt.Errorf("workspace: work file name %q escapes the work directory", name)
 	}
+	// An agent that can write Root could swap Work for a symlink; never
+	// write through one.
+	if fi, err := os.Lstat(w.Work); err != nil {
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("workspace: %s is not a directory; refusing to write to it", w.Work)
+	}
 	root, err := os.OpenRoot(w.Work)
 	if err != nil {
 		return err
