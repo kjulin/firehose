@@ -38,12 +38,14 @@ classifier:
       tier: high
       when: 'files.exists(f, glob(f, "cmd/firehose/skills/**") || f == "cmd/firehose/starter.yml")'
       reason: "Touches skills or the starter policy embedded in the binary"
+    # install.sh is run by users straight from main, so a merge ships it.
     - id: release
-      tier: high
+      tier: critical
       when: 'files.exists(f, f == "install.sh" || f == ".goreleaser.yaml")'
       reason: "Touches what users download and run"
+    # Like the installer, these take effect the moment they are merged.
     - id: repo-meta
-      tier: high
+      tier: critical
       when: 'files.exists(f, glob(f, ".github/**") || f == "CODEOWNERS")'
       reason: "Touches repository governance"
     - id: deps
@@ -55,7 +57,7 @@ classifier:
       when: 'diff.lines_changed > 400'
       reason: "More than 400 changed lines"
     # Everything that is not plain documentation is at least medium, so a new
-    # kind of file is never approvable by default.
+    # kind of file is never treated as documentation.
     - id: not-docs
       tier: medium
       when: 'files.exists(f, !(f.endsWith(".md") || f == "LICENSE"))'
@@ -77,9 +79,12 @@ agents:
         - 'internal/runner/claudecode/**'
         - 'install.sh'
         - '.goreleaser.yaml'
+  # Early days: firehose approves and merges everything up to high. Only the
+  # top tier (this file, its fixtures, everything under .github, CODEOWNERS,
+  # the installer and the release configuration) waits for a person.
   approver:
-    max_approve_tier: low
-    max_merge_tier: ""
+    max_approve_tier: high
+    max_merge_tier: high
     require: { ci_green: true }
 
 budget: { per_call_usd: 5, per_mr_usd: 25 }
