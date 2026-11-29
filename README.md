@@ -111,7 +111,7 @@ firehose watch https://github.com/owner/repo
 It handles every open merge request the repository's policy enables, as you.
 
 - **Your own merge requests** are reviewed, and the steward pushes fixes. They are not approved: a forge does not let an author approve their own merge request, so each ends with firehose saying it would approve and a person has to.
-- **Other people's** are reviewed too, and approved or merged if the policy and your limits allow it. Those are then your approvals. To review only, leave firehose in observe mode, which is the default, or set `limits.max_approve_tier` in the operator config to a tier the policy does not use.
+- **Other people's** are reviewed too, and approved or merged if the policy and your limits allow it. Those are then your approvals. To review only, leave firehose in observe mode, which is the default. To let the steward work but approve nothing, set `limits.max_approve_tier: none` in the operator config: a name that is not one of the policy's tiers allows nothing.
 
 Nothing needs to be installed in the repository, and nobody else has to do anything. What it needs today, and what is planned:
 
