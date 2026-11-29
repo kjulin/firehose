@@ -394,9 +394,56 @@ func TestApprove(t *testing.T) {
 			t.Errorf("%d: err = %v, want refused %v", status, err, refused)
 		}
 	}
+	// What GitHub said comes first, before the guess at a cause and without
+	// the text of the marker: callers show only the start of the message.
+	t.Run("refusal starts with GitHub's message", func(t *testing.T) {
+		g := newGH(t)
+		g.on("GET "+prAPI, reply(200, pr(sha)))
+		g.on("POST "+prAPI+"/reviews", reply(422, `{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"]}`))
+		err := g.Approve(ctx, ref, sha)
+		var ae *APIError
+		if !errors.As(err, &ae) || ae.Status != 422 {
+			t.Fatalf("err = %v, want it to wrap the *APIError", err)
+		}
+		msg := err.Error()
+		said, guess := strings.Index(msg, "Can not approve your own pull request"), strings.Index(msg, "for example")
+		if said < 0 || guess < said || said > 60 || strings.Contains(msg, forge.ErrRefused.Error()) {
+			t.Errorf("err = %q", msg)
+		}
+	})
+	// A rate limit is also a 403, but the same request works later: it is a
+	// plain error, not a refusal that a person is asked to look at.
+	for name, h := range throttles {
+		t.Run(name, func(t *testing.T) {
+			g := newGH(t)
+			g.on("GET "+prAPI, reply(200, pr(sha)))
+			g.on("POST "+prAPI+"/reviews", h)
+			err := g.Approve(ctx, ref, sha)
+			var ae *APIError
+			if !errors.As(err, &ae) || !ae.Throttled || errors.Is(err, forge.ErrRefused) || errors.Is(err, forge.ErrSHAMismatch) {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
 	if err := g.Approve(ctx, ref, ""); err == nil {
 		t.Error("empty SHA: expected an error")
 	}
+}
+
+// throttles are the forms in which GitHub reports a rate limit on a write.
+var throttles = map[string]http.HandlerFunc{
+	"primary rate limit": func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(403)
+		io.WriteString(w, `{"message":"API rate limit exceeded for installation ID 1."}`)
+	},
+	"secondary rate limit with Retry-After": func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(403)
+		io.WriteString(w, `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`)
+	},
+	"secondary rate limit without headers": reply(403, `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`),
+	"429":                                  reply(429, `{"message":"Too Many Requests"}`),
 }
 
 func TestMerge(t *testing.T) {
@@ -422,6 +469,12 @@ func TestMerge(t *testing.T) {
 		err := g.Merge(ctx, ref, sha)
 		if err == nil || errors.Is(err, forge.ErrRefused) != refused || errors.Is(err, forge.ErrSHAMismatch) {
 			t.Errorf("%d: err = %v, want refused %v", status, err, refused)
+		}
+	}
+	for name, h := range throttles {
+		g.on("PUT "+prAPI+"/merge", h)
+		if err := g.Merge(ctx, ref, sha); err == nil || errors.Is(err, forge.ErrRefused) || errors.Is(err, forge.ErrSHAMismatch) {
+			t.Errorf("%s: err = %v", name, err)
 		}
 	}
 	if err := g.Merge(ctx, ref, ""); err == nil {

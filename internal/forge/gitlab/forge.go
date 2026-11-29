@@ -251,9 +251,9 @@ func (c *Client) guarded(ctx context.Context, action, method string, ref forge.C
 	case http.StatusConflict:
 		return fmt.Errorf("gitlab: %s: %w (%s)", action, forge.ErrSHAMismatch, ae.Message)
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("gitlab: %s refused: the token needs the api scope and a role that may %s this merge request (and may not be its author for approval): %w: %w", action, action, forge.ErrRefused, ae)
+		return forge.Refused(fmt.Sprintf("gitlab: %s refused: %d %s (the token needs the api scope and a role that may %s this merge request, and may not be its author for approval)", action, ae.Status, ae.Message, action), ae)
 	case http.StatusMethodNotAllowed, http.StatusNotAcceptable, http.StatusUnprocessableEntity:
-		return fmt.Errorf("gitlab: %s rejected by GitLab (not mergeable, conflicts or blocked): %w: %w", action, forge.ErrRefused, ae)
+		return forge.Refused(fmt.Sprintf("gitlab: %s rejected: %d %s (not mergeable, conflicts or blocked)", action, ae.Status, ae.Message), ae)
 	}
 	return err
 }

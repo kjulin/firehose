@@ -638,6 +638,41 @@ func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheApproval(t *testing.T) {
 	}
 }
 
+// The same holds at the two earlier reads. The one after CI is the last check
+// before a steward fix is pushed, so a dropped "off" there would push it.
+func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheRunAtTheStart(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.AddComment("alice", "/firehose off")
+	e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(e.runner.Calls) != 0 {
+		t.Fatalf("agents ran: %+v", e.runner.Calls)
+	}
+}
+
+func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheStewardAfterCI(t *testing.T) {
+	e := newEnv(t, nil)
+	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}, {State: forge.CIGreen, PipelineID: "1"}}
+	e.forge.OnCIStatus = func(n int) {
+		if n == 2 {
+			e.forge.AddComment("alice", "/firehose steward off")
+			e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
+		}
+	}
+	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
+		t.Fatalf("err = %v", err)
+	}
+	if e.calls(runner.RoleReviewer) != 1 || e.calls(runner.RoleSteward) != 0 {
+		t.Fatalf("reviewer ran %d times, steward %d", e.calls(runner.RoleReviewer), e.calls(runner.RoleSteward))
+	}
+	if got := git(t, e.remote, "rev-parse", "refs/heads/feature"); got != e.head {
+		t.Fatal("a steward fix was pushed")
+	}
+}
+
 // A refusal that comes with a moved head is a superseded run, not an
 // escalation: nobody is asked to look at a commit that is no longer the head.
 func TestApprovalRefusedAfterTheHeadMovedIsSuperseded(t *testing.T) {
@@ -674,6 +709,23 @@ func TestApprovalRefusedByTheForgeEscalates(t *testing.T) {
 	}
 	if !status || !escalation {
 		t.Fatalf("status recorded %v, escalation posted %v:\n%+v", status, escalation, e.forge.Comments)
+	}
+}
+
+// The one-line reason, which is also what the escalation hook gets, is cut
+// short. What the forge said has to come before the cut, ahead of the
+// client's guess at a cause.
+func TestApprovalRefusedKeepsTheForgesReasonInTheResultLine(t *testing.T) {
+	e := newEnv(t, nil)
+	const said = "422 Unprocessable Entity: Review cannot be requested from pull request author."
+	e.forge.Err["Approve"] = forge.Refused("github: approve rejected: "+said+" (GitHub refuses, for example, an author's approval of their own pull request)",
+		errors.New("github: POST /repos/group/proj/pulls/7/reviews: "+said))
+	out := e.mustRun(Escalated)
+	if !strings.Contains(out.Reason, said) || strings.Contains(out.Reason, forge.ErrRefused.Error()) {
+		t.Fatalf("reason = %q", out.Reason)
+	}
+	if st := e.state(); st == nil || !strings.Contains(st.Reason, said) {
+		t.Fatalf("state = %+v", st)
 	}
 }
 

@@ -111,6 +111,19 @@ var ErrSHAMismatch = errors.New("forge: head SHA does not match expected SHA")
 // in a state that allows it. Trying again does not help; a person has to look.
 var ErrRefused = errors.New("forge: the platform refused the action")
 
+// Refused returns an error that reads as msg and wraps both ErrRefused and
+// cause. The text of ErrRefused is not added, so that msg can start with what
+// the platform said: callers show the first part of it to people.
+func Refused(msg string, cause error) error { return &refused{msg, cause} }
+
+type refused struct {
+	msg   string
+	cause error
+}
+
+func (e *refused) Error() string   { return e.msg }
+func (e *refused) Unwrap() []error { return []error{ErrRefused, e.cause} }
+
 // Forge is everything firehose needs from a platform.
 //
 // Approve and Merge must pass sha to the platform so that the platform itself
