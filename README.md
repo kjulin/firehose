@@ -144,7 +144,9 @@ What matters in the workflow, if you write your own:
 - **Firehose does not wait for itself.** It leaves the checks of its own workflow out when it reads CI.
 - Run it or a watcher on a repository, not both: they would start iterations on the same pull request at the same time.
 
-Not covered by these three events: a comment or review by a person, a CI job that is run again, an edited description. A push, or removing and adding the label, starts a new iteration.
+Not covered by these three events: a comment or review by a person, a CI job that is run again, an edited description, marking a draft ready for review, reopening, and changing the base branch. A push, or removing and adding the label, starts a new iteration.
+
+Pin the actions to a commit and Claude Code to a version, as the workflow here does: the job holds both secrets.
 
 ## Where to see it on the merge request
 
