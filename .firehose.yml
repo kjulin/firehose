@@ -43,8 +43,9 @@ classifier:
       tier: critical
       when: 'files.exists(f, f == "install.sh" || f == ".goreleaser.yaml")'
       reason: "Touches what users download and run"
+    # Like the installer, these take effect the moment they are merged.
     - id: repo-meta
-      tier: high
+      tier: critical
       when: 'files.exists(f, glob(f, ".github/**") || f == "CODEOWNERS")'
       reason: "Touches repository governance"
     - id: deps
@@ -79,8 +80,8 @@ agents:
         - 'install.sh'
         - '.goreleaser.yaml'
   # Early days: firehose approves and merges everything up to high. Only the
-  # top tier (this file, its fixtures, CI workflows, the installer and the
-  # release configuration) waits for a person.
+  # top tier (this file, its fixtures, everything under .github, CODEOWNERS,
+  # the installer and the release configuration) waits for a person.
   approver:
     max_approve_tier: high
     max_merge_tier: high
