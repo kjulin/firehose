@@ -17,17 +17,19 @@ import (
 // the test scripted; by default it "handles" the merge request, after which
 // Check no longer reports it as due, like a real finished iteration.
 type fakeOps struct {
-	mu      sync.Mutex
-	open    []forge.ChangeRef
-	due     map[forge.ChangeRef]core.Due
-	result  map[forge.ChangeRef]func(n int) (core.Outcome, error) // n counts the runs of that merge request from 1
-	runs    map[forge.ChangeRef]int
-	checks  int
-	listErr error
-	partial bool // with listErr: the list is still returned, as the incomplete one it is
-	running int
-	peak    int
-	hold    chan struct{} // when set, every run waits for it
+	mu       sync.Mutex
+	open     []forge.ChangeRef
+	due      map[forge.ChangeRef]core.Due
+	result   map[forge.ChangeRef]func(n int) (core.Outcome, error) // n counts the runs of that merge request from 1
+	runs     map[forge.ChangeRef]int
+	checks   int
+	checked  map[forge.ChangeRef]int
+	checkErr func(ref forge.ChangeRef, n int) error // n counts the checks of that merge request from 1
+	listErr  error
+	partial  bool // with listErr: the list is still returned, as the incomplete one it is
+	running  int
+	peak     int
+	hold     chan struct{} // when set, every run waits for it
 }
 
 func mr(n int) forge.ChangeRef { return forge.ChangeRef{Project: "o/r", IID: n} }
@@ -54,6 +56,15 @@ func (f *fakeOps) Check(_ context.Context, ref forge.ChangeRef) (core.Due, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.checks++
+	if f.checked == nil {
+		f.checked = map[forge.ChangeRef]int{}
+	}
+	f.checked[ref]++
+	if f.checkErr != nil {
+		if err := f.checkErr(ref, f.checked[ref]); err != nil {
+			return core.Due{}, err
+		}
+	}
 	return f.due[ref], nil
 }
 
@@ -497,6 +508,38 @@ func TestOnceReportsFailures(t *testing.T) {
 		t.Fatal("failed list: expected an error")
 	}
 
+	// A failed check; the other merge request is still handled.
+	ops = newOps(2)
+	ops.checkErr = func(ref forge.ChangeRef, _ int) error {
+		if ref == mr(1) {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	err = Loop(context.Background(), Config{Once: true}, ops)
+	if err == nil || !strings.Contains(err.Error(), "1 of the steps above failed") {
+		t.Fatalf("failed check: err = %v", err)
+	}
+	if ops.ran(mr(1)) != 0 || ops.ran(mr(2)) != 1 {
+		t.Fatalf("failed check: runs = %d, %d", ops.ran(mr(1)), ops.ran(mr(2)))
+	}
+
+	// A check that fails when it is repeated after the wait for a slot.
+	ops = newOps(2)
+	ops.checkErr = func(ref forge.ChangeRef, n int) error {
+		if ref == mr(2) && n == 2 {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	err = Loop(context.Background(), Config{Once: true, Parallel: 1}, ops)
+	if err == nil || !strings.Contains(err.Error(), "1 of the steps above failed") {
+		t.Fatalf("failed second check: err = %v", err)
+	}
+	if ops.ran(mr(1)) != 1 || ops.ran(mr(2)) != 0 {
+		t.Fatalf("failed second check: runs = %d, %d", ops.ran(mr(1)), ops.ran(mr(2)))
+	}
+
 	// Being stopped is not a failure.
 	ops = newOps(1)
 	ops.hold = make(chan struct{})
@@ -509,5 +552,19 @@ func TestOnceReportsFailures(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("stopped: %v", err)
+	}
+
+	// A step that failed before the stop is still reported.
+	ops = newOps(1)
+	ops.listErr, ops.partial = errors.New("forge is down"), true
+	ops.hold = make(chan struct{})
+	ctx, cancel = context.WithCancel(context.Background())
+	go func() { done <- Loop(ctx, Config{Once: true}, ops) }()
+	for ops.ran(mr(1)) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "1 of the steps above failed") {
+		t.Fatalf("stopped after a failed list: err = %v", err)
 	}
 }

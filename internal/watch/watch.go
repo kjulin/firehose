@@ -100,7 +100,9 @@ func Loop(ctx context.Context, cfg Config, ops Ops) error {
 			l.wg.Wait()
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			if l.failed > 0 && ctx.Err() == nil {
+			// What a stop caused was not counted, so what is counted failed
+			// before it.
+			if l.failed > 0 {
 				return fmt.Errorf("watch: %d of the steps above failed", l.failed)
 			}
 			return nil
