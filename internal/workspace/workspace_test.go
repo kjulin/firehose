@@ -208,6 +208,12 @@ func TestMergeBasePatchCountTrailer(t *testing.T) {
 	if last := lines[len(lines)-1]; !strings.Contains(last, "diff truncated") || len(patch) > MaxPatchBytes+100 {
 		t.Errorf("truncated patch: len %d, last line %q", len(patch), last)
 	}
+	if !Truncated(patch) {
+		t.Error("Truncated is false for a truncated patch")
+	}
+	if small, err := f.open().Patch(ctx, base, "feature"); err != nil || Truncated(small) || Truncated(nil) {
+		t.Errorf("Truncated is true for a complete or an empty patch (%v)", err)
+	}
 	if prev := lines[len(lines)-2]; len(prev) != 100 {
 		t.Errorf("not cut at a line boundary: %q", prev)
 	}

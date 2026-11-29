@@ -60,8 +60,8 @@ description of them.
    fix that hides the symptom does not count. The steward may leave `minor`
    findings and nits open if it lists them with their effect in
    `context/proposal.md`. Accept that when you agree the effect is limited;
-   reject when one is not listed there, or when you judge that one of them
-   must be fixed before the merge.
+   reject when a `minor` finding is not listed there, or when you judge that
+   one of them must be fixed before the merge. Judge an unlisted nit yourself.
 6. **Steward commits.** For changes the steward made: do they address the
    findings they claim to, are they minimal, and do they introduce anything new?
 

@@ -63,7 +63,8 @@ Then choose, in this order of preference:
 2. **propose** — when CI is green, and every human thread and every `critical`
    or `major` finding is resolved in the current code or is wrong, and you say
    why with evidence. What may stay open:
-   - A `nit` never justifies a fix round on its own. List it.
+   - A `nit` never justifies a fix round on its own. List it, with its effect
+     in a few words.
    - A valid `minor` finding is your call. Fix it when the defect is in what
      this change set out to do and the fix is small and safe. Otherwise list
      it, with what triggers it and what happens then, so the approver and the

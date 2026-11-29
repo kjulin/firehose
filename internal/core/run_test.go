@@ -361,11 +361,66 @@ func TestReviewRoundAfterMergeOfTargetHasNoDiffSinceTheLastReview(t *testing.T) 
 	}
 }
 
+// A truncated diff since the last review is not handed to the reviewer: the
+// lines that were cut off would count as reviewed.
+func TestReviewRoundWithTruncatedDiffSinceTheLastReviewHasNone(t *testing.T) {
+	e := newEnv(t, nil)
+	prompts, since := lookingReviewer(e, 2)
+	big := strings.Repeat(strings.Repeat("x", 99)+"\n", workspace.MaxPatchBytes/100+100)
+	e.steward(fixResponse(t, "src/a.txt", big),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	out := e.mustRun(Pushed)
+	e.forge.SetHead(out.NewSHA)
+	e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Escalated) // the big file makes the tier high
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch has %d bytes; prompt tail:\n%s", len((*since)[1]), p[len(p)-400:])
+	}
+}
+
+// A commit whose review saw a truncated diff.patch is no starting point for
+// the diff since the last review: that review did not see the whole change.
+func TestReviewRoundAfterATruncatedReviewHasNoDiffSinceTheLastReview(t *testing.T) {
+	e := newEnv(t, func(dir string) {
+		write(t, filepath.Join(dir, "src/a.txt"), strings.Repeat(strings.Repeat("x", 99)+"\n", workspace.MaxPatchBytes/100+100))
+		write(t, filepath.Join(dir, "src/b.txt"), "unseen\n")
+	})
+	prompts, since := lookingReviewer(e, 2)
+	e.steward(fixResponse(t, "src/b.txt", "unseen\nmore\n"),
+		fakerunner.Response{Output: map[string]any{"move": "propose", "summary": "all good", "commit_message": ""}})
+
+	out := e.mustRun(Pushed)
+	e.forge.SetHead(out.NewSHA)
+	e.forge.CI[out.NewSHA] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.mustRun(Escalated) // the big file makes the tier high
+
+	if len(*prompts) != 2 {
+		t.Fatalf("reviewer ran %d times", len(*prompts))
+	}
+	p := (*prompts)[1]
+	if !strings.Contains(p, "- Review round: 2\n") {
+		t.Errorf("second review is not round 2; prompt tail:\n%s", p[len(p)-400:])
+	}
+	if (*since)[1] != "" || strings.Contains(p[strings.LastIndex(p, "## Run context"):], "since-last-review.patch") {
+		t.Errorf("since-last-review.patch = %q; prompt tail:\n%s", (*since)[1], p[len(p)-400:])
+	}
+}
+
 // The approver gets the steward's proposal for the commit it judges; the
 // steward of a rejection round does not.
 func TestApproverGetsTheStewardsProposal(t *testing.T) {
 	e := newEnv(t, nil)
 	var proposal string
+	var leaked bool
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
 		Output: map[string]any{"verdict": "reject", "reasons": []string{"no"}, "fixable": true},
 		Do: func(task runner.Task) error {
@@ -382,9 +437,10 @@ func TestApproverGetsTheStewardsProposal(t *testing.T) {
 		fakerunner.Response{
 			Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
 			Do: func(task runner.Task) error {
-				if _, err := os.Stat(filepath.Join(task.Dir, "context", "proposal.md")); !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("proposal.md in the steward's context: %v", err)
-				}
+				// An error returned here would only become the escalation
+				// that this test expects anyway.
+				_, err := os.Stat(filepath.Join(task.Dir, "context", "proposal.md"))
+				leaked = !errors.Is(err, fs.ErrNotExist)
 				return nil
 			},
 		},
@@ -395,6 +451,9 @@ func TestApproverGetsTheStewardsProposal(t *testing.T) {
 	}
 	if e.calls(runner.RoleSteward) != 2 {
 		t.Fatalf("steward calls %d", e.calls(runner.RoleSteward))
+	}
+	if leaked {
+		t.Error("proposal.md in the steward's context of the rejection round")
 	}
 }
 

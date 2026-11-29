@@ -17,8 +17,9 @@ Your working directory contains:
 - `context/ci.md` — pipeline state and the tails of failed job logs.
 - `context/policy.md` — the tiers and what each allows.
 - `context/since-last-review.patch` — present in a later review round when the
-  commit you reviewed last is still in the history and the base of the merge
-  request has not moved: what changed between that commit and the head.
+  commit you reviewed last is still in the history, the base of the merge
+  request has not moved and no diff was cut short: what changed between that
+  commit and the head.
 - `context/policy-check.md` — present only when the merge request changes the
   firehose policy or its fixtures: whether the changed policy is valid and its
   rule fixtures pass. Firehose computed it; you do not need to re-check it.
@@ -66,7 +67,8 @@ round of fixing and reviewing. So:
 - In the rest of the diff, report a new finding only if it is `major` or
   `critical`. A `minor` point or a `nit` you did not raise before stays unsaid.
 - If `context/since-last-review.patch` is absent in a later round, the history
-  or the base changed and nothing tells you what is new. Check your earlier findings,
+  or the base changed, or a diff was cut short, and nothing tells you what is
+  new. Check your earlier findings,
   then review the whole diff as in a first review, with no severity threshold.
 - Keep the same bar in every round. Zero findings is the expected result once
   the earlier findings are fixed correctly.

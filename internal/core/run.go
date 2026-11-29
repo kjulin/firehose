@@ -404,6 +404,7 @@ func (it *iteration) iterate() (Outcome, error) {
 		}
 		it.st.Review = &Review{Summary: rres.Summary, Findings: rres.Findings}
 		it.st.Base = it.base
+		it.st.Truncated = workspace.Truncated(patch)
 		if err = it.postFindings(comments); err != nil {
 			it.st.Review = nil // threads are incomplete: a rerun on this commit must review and post again
 			return out, err
@@ -561,7 +562,10 @@ func (it *iteration) iterate() (Outcome, error) {
 // ancestor; the round still counts, and the file is left out. A commit that
 // was reviewed against another base (the target branch was merged in, or the
 // merge request was retargeted) is no starting point either: the diff from it
-// to head is not the unreviewed part of the merge request.
+// to head is not the unreviewed part of the merge request. Nor is a commit
+// whose review saw a truncated diff.patch. When the diff since the last review
+// is itself truncated, the file is left out: the reviewer must not take the
+// lines that were cut off for lines it has reviewed.
 func (it *iteration) reviewRound(states map[string]*State, head string) error {
 	it.round = 1
 	last, dist := "", 0
@@ -570,7 +574,7 @@ func (it *iteration) reviewRound(states map[string]*State, head string) error {
 			continue
 		}
 		it.round++
-		if s.Base != it.base {
+		if s.Base != it.base || s.Truncated {
 			continue
 		}
 		if n, ok := it.repo.CommitsSince(it.ctx, sha, head); ok && (last == "" || n < dist) {
@@ -583,6 +587,10 @@ func (it *iteration) reviewRound(states map[string]*State, head string) error {
 	patch, err := it.repo.Patch(it.ctx, last, head)
 	if err != nil {
 		return err
+	}
+	if workspace.Truncated(patch) {
+		it.Events.Infof("review", "round %d: the diff since %s is truncated and is left out", it.round, short(last))
+		return nil
 	}
 	it.Events.Infof("review", "round %d: last reviewed at %s, %d commit(s) since", it.round, short(last), dist)
 	return it.writeContext(map[string]string{"since-last-review.patch": string(patch)})

@@ -212,9 +212,21 @@ func (r *Repo) Patch(ctx context.Context, base, head string) ([]byte, error) {
 	if len(out) > MaxPatchBytes {
 		out = out[:MaxPatchBytes]
 		out = out[:bytes.LastIndexByte(out, '\n')+1]
-		out = fmt.Appendf(out, "[firehose: diff truncated at %d bytes]\n", MaxPatchBytes)
+		out = append(out, truncationMarker()...)
 	}
 	return out, nil
+}
+
+func truncationMarker() []byte {
+	return fmt.Appendf(nil, "[firehose: diff truncated at %d bytes]\n", MaxPatchBytes)
+}
+
+// Truncated reports whether patch, as returned by Patch, was cut at
+// MaxPatchBytes. A complete diff cannot end in the marker line: a line of
+// diff content starts with a space, "+", "-" or "\".
+func Truncated(patch []byte) bool {
+	m := truncationMarker()
+	return bytes.Equal(patch, m) || bytes.HasSuffix(patch, append([]byte("\n"), m...))
 }
 
 // CommitsSince returns how many commits head has on top of anc. ok is false
