@@ -26,6 +26,14 @@ type pipeline struct {
 	WebURL    string `json:"web_url"`
 }
 
+// SetStatus does nothing on GitLab yet. An external commit status there is
+// attached to a pipeline of the commit, so a pending line from firehose could
+// make the very pipeline firehose waits for count as running. That has to be
+// tried against a real project first.
+func (c *Client) SetStatus(context.Context, forge.ChangeRef, string, forge.CommitStatus) error {
+	return nil
+}
+
 // CIStatus reports the newest merge request pipeline that ran on sha.
 //
 // success is green; failed, canceled and canceling are red; skipped counts as

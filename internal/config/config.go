@@ -280,6 +280,8 @@ type Operator struct {
 		URL          string `yaml:"url"`           // default: taken from the MR URL
 		TokenEnv     string `yaml:"token_env"`     // default FIREHOSE_GITLAB_TOKEN or FIREHOSE_GITHUB_TOKEN
 		TokenCommand string `yaml:"token_command"` // shell command printing the token
+		// StatusContext names firehose's line in the checks of a commit; default "firehose".
+		StatusContext string `yaml:"status_context"`
 	} `yaml:"forge"`
 	Observe *bool `yaml:"observe"` // default true: post verdicts, never push/approve/merge
 	Limits  struct {

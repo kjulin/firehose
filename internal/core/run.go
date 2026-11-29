@@ -117,6 +117,7 @@ type iteration struct {
 	base      string
 	st        *State
 	prior     float64 // spend recorded on other SHAs of this MR
+	statusSet bool    // a commit status was written for this commit, so the run must leave a final one
 	round     int     // which review of this MR this is, counting reviews of earlier commits; 1 for the first
 	over      Overrides
 	observe   bool
@@ -164,6 +165,7 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 			}
 		}
 	}
+	it.finalStatus(out, err)
 	if it.run != nil {
 		keep := d.KeepRun || err != nil
 		if keep {
@@ -188,6 +190,67 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (out Outcome, err err
 	}
 	d.Events.Result(msg, map[string]any{"result": out.Result, "observe": out.Observe, "sha": out.SHA, "new_sha": out.NewSHA})
 	return out, nil
+}
+
+// status shows where the iteration stands in the checks of the head commit.
+// It is a convenience for people: a failure to write it never stops the run.
+func (it *iteration) status(state forge.StatusState, text string) {
+	it.writeStatus(it.ctx, state, text)
+}
+
+func (it *iteration) writeStatus(ctx context.Context, state forge.StatusState, text string) {
+	if it.st == nil {
+		return
+	}
+	err := it.Forge.SetStatus(ctx, it.ref, it.st.SHA, forge.CommitStatus{State: state, Description: text, URL: it.cr.URL})
+	if err != nil {
+		it.Events.Verbosef("firehose", "could not set the commit status: %v", err)
+		return
+	}
+	it.statusSet = true
+}
+
+// finalStatus replaces the "pending: <stage>" line with the outcome, so that
+// no run leaves a stage behind that is no longer happening. It does nothing
+// for a run that never wrote a status, such as one that was skipped at once.
+//
+// A person is always needed after an escalation and in observe mode; both are
+// shown as pending, not as a failure: a red line reads as broken CI and would
+// stay red after the person has acted.
+func (it *iteration) finalStatus(out Outcome, runErr error) {
+	if !it.statusSet {
+		return
+	}
+	state, text := forge.StatusSuccess, ""
+	observed := it.observe && (out.Result == Pushed || out.Result == Approved || out.Result == Merged)
+	switch {
+	case runErr != nil:
+		state, text = forge.StatusError, "the run failed; see firehose's logs"
+	case observed:
+		state, text = forge.StatusPending, "observe only, would be "+string(out.Result)+"; waiting for a person"
+	case out.Result == Escalated:
+		state, text = forge.StatusPending, "waiting for a person: "+out.Reason
+	case out.Result == Pushed:
+		text = "fix pushed, continues on " + short(out.NewSHA)
+	case out.Result == Approved:
+		text = "approved"
+		if out.Reason != "" {
+			text += "; " + out.Reason
+		}
+	case out.Result == Merged:
+		text = "approved and merged"
+	case out.Result == Superseded:
+		text = out.Reason
+	case out.Result == Skipped:
+		text = "skipped: " + out.Reason
+	default:
+		return
+	}
+	// The run's own context may be cancelled, and that is exactly when the
+	// line must not stay at a stage.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(it.ctx), 15*time.Second)
+	defer cancel()
+	it.writeStatus(ctx, state, text)
 }
 
 // movedTo is the reason line of a superseded iteration that ran for head.
@@ -314,6 +377,7 @@ func (it *iteration) iterate() (Outcome, error) {
 	it.st.Superseded = false // it is the head again
 	it.st.Observe = it.observe
 	it.supersedeOlder(states)
+	it.status(forge.StatusPending, "classifying")
 
 	if it.run, err = it.repo.NewRun(ctx, head); err != nil {
 		return out, err
@@ -396,6 +460,7 @@ func (it *iteration) iterate() (Outcome, error) {
 		return out, err
 	}
 	if it.st.Review == nil {
+		it.status(forge.StatusPending, "reviewing")
 		var rres roles.ReviewResult
 		if esc, err := it.agent(runner.RoleReviewer, "review", roles.Schema(runner.RoleReviewer), &rres); err != nil {
 			return out, err
@@ -432,6 +497,7 @@ func (it *iteration) iterate() (Outcome, error) {
 	}
 
 	// ---- Wait for CI on this SHA.
+	it.status(forge.StatusPending, "waiting for CI")
 	ci, err := it.waitCI()
 	if err != nil {
 		return out, err
@@ -470,6 +536,7 @@ func (it *iteration) iterate() (Outcome, error) {
 	for round := 1; ; round++ {
 		var sres roles.StewardResult
 		ev.Infof("steward", "started (%d of %d fix rounds used)", used, it.policy.MaxEditRounds())
+		it.status(forge.StatusPending, "steward is working")
 		if esc, err := it.agent(runner.RoleSteward, "steward", roles.Schema(runner.RoleSteward), &sres); err != nil {
 			return out, err
 		} else if esc != "" {
@@ -527,6 +594,7 @@ func (it *iteration) iterate() (Outcome, error) {
 			ev.Infof("gate", "eligible: tier %s within approve ceiling %s, CI %s, SHA %s", tier, approveCeil, ci.State, short(head))
 		}
 
+		it.status(forge.StatusPending, "approver is judging")
 		var ares roles.ApproverResult
 		if esc, err := it.agent(runner.RoleApprover, "approver", roles.Schema(runner.RoleApprover), &ares); err != nil {
 			return out, err

@@ -33,6 +33,13 @@ func (s scrubbingForge) PostFinding(ctx context.Context, ref forge.ChangeRef, sh
 	return s.Forge.PostFinding(ctx, ref, sha, f, body)
 }
 
+func (s scrubbingForge) SetStatus(ctx context.Context, ref forge.ChangeRef, sha string, st forge.CommitStatus) error {
+	if err := s.scr.Check("commit status", []byte(st.Description)); err != nil {
+		return err
+	}
+	return s.Forge.SetStatus(ctx, ref, sha, st)
+}
+
 // readOnlyForge is the forge of a dry run: reads pass through, writes do
 // nothing. Approve and Merge are errors, because a dry run must never reach
 // them.
@@ -43,6 +50,10 @@ func (readOnlyForge) UpsertComment(context.Context, forge.ChangeRef, string, str
 }
 
 func (readOnlyForge) PostFinding(context.Context, forge.ChangeRef, string, forge.Finding, string) error {
+	return nil
+}
+
+func (readOnlyForge) SetStatus(context.Context, forge.ChangeRef, string, forge.CommitStatus) error {
 	return nil
 }
 

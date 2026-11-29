@@ -105,6 +105,23 @@ type GitRemote struct {
 // ErrSHAMismatch is returned by Approve and Merge when the head moved.
 var ErrSHAMismatch = errors.New("forge: head SHA does not match expected SHA")
 
+// StatusState is the state of a commit status.
+type StatusState string
+
+const (
+	StatusPending StatusState = "pending"
+	StatusSuccess StatusState = "success"
+	StatusFailure StatusState = "failure"
+	StatusError   StatusState = "error"
+)
+
+// CommitStatus is one line in the list of checks of a commit.
+type CommitStatus struct {
+	State       StatusState
+	Description string // one short line; the platform may cut it
+	URL         string // where the line links to; may be empty
+}
+
 // ErrRefused is wrapped by Approve and Merge when the platform understood the
 // request and refused it for a reason other than a moved head: the account
 // may not approve or merge this change request, or the change request is not
@@ -144,7 +161,14 @@ type Forge interface {
 	// position cannot be placed on the diff it falls back to a plain comment.
 	PostFinding(ctx context.Context, ref ChangeRef, sha string, f Finding, body string) error
 
+	// CIStatus reports the state of CI on sha. It must not count the status
+	// that SetStatus writes: firehose would wait for itself.
 	CIStatus(ctx context.Context, ref ChangeRef, sha string) (CIStatus, error)
+
+	// SetStatus shows where firehose stands on sha, next to the CI checks of
+	// the change request. It replaces the status firehose set before on that
+	// commit. A platform without support returns nil and does nothing.
+	SetStatus(ctx context.Context, ref ChangeRef, sha string, s CommitStatus) error
 
 	Approve(ctx context.Context, ref ChangeRef, sha string) error
 	Merge(ctx context.Context, ref ChangeRef, sha string) error

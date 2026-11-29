@@ -175,13 +175,37 @@ func fold(b *strings.Builder, title, body string) {
 	}
 	// Text from an agent must not be able to close the section early, nor to
 	// open one that it leaves unclosed.
-	body = sectionTag.ReplaceAllString(body, "&lt;${1}")
+	body = closeFence(sectionTag.ReplaceAllString(body, "&lt;${1}"))
 	fmt.Fprintf(b, "<details><summary>%s</summary>\n\n%s\n\n</details>\n\n", title, body)
 }
 
 // sectionTag matches the start of a details or summary tag, opening or
 // closing, in any case and with the white space HTML allows.
 var sectionTag = regexp.MustCompile(`(?i)<(/?\s*(?:details|summary)\b)`)
+
+// fence matches a line that opens or closes a fenced code block.
+var fence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+
+// closeFence closes a fenced code block that body leaves open. Inside an open
+// fence the closing tag of the section would be shown as code, and every
+// section after it would be swallowed.
+func closeFence(body string) string {
+	open := "" // the run of backticks or tildes that opened the current block
+	for _, l := range strings.Split(body, "\n") {
+		m := fence.FindStringSubmatch(l)
+		switch {
+		case m == nil:
+		case open == "":
+			open = m[1]
+		case m[1][0] == open[0] && len(m[1]) >= len(open) && strings.TrimSpace(m[2]) == "":
+			open = ""
+		}
+	}
+	if open == "" {
+		return body
+	}
+	return body + "\n" + open
+}
 
 func bullets(items []string) string {
 	var b strings.Builder

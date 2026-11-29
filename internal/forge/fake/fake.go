@@ -22,6 +22,12 @@ type PostedFinding struct {
 	Body    string
 }
 
+// PostedStatus records one SetStatus call.
+type PostedStatus struct {
+	SHA    string
+	Status forge.CommitStatus
+}
+
 // Forge is a forge.Forge driven by its fields. Its methods are safe for
 // concurrent use; set or read the fields directly only while no method runs,
 // or use the helper methods.
@@ -35,6 +41,7 @@ type Forge struct {
 	Approved   []string // SHAs approved
 	Merged     []string // SHAs merged
 	Findings   []PostedFinding
+	Statuses   []PostedStatus   // every SetStatus call, in order
 	Err        map[string]error // method name -> error to return, e.g. "Approve"
 	OnCIStatus func(n int)      // called on each CIStatus call with the 1-based call count, before the status is read
 	OnApprove  func()           // called on each Approve call, before the head is checked
@@ -170,6 +177,18 @@ func (f *Forge) CIStatus(_ context.Context, _ forge.ChangeRef, sha string) (forg
 		f.CI[sha] = q[1:]
 	}
 	return q[0], nil
+}
+
+// SetStatus implements forge.Forge. The recorded statuses never show up in
+// CIStatus.
+func (f *Forge) SetStatus(_ context.Context, _ forge.ChangeRef, sha string, s forge.CommitStatus) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Err["SetStatus"]; err != nil {
+		return err
+	}
+	f.Statuses = append(f.Statuses, PostedStatus{SHA: sha, Status: s})
+	return nil
 }
 
 // Approve implements forge.Forge.

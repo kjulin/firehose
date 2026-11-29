@@ -321,6 +321,85 @@ func TestCIStatus(t *testing.T) {
 	}
 }
 
+func TestSetStatus(t *testing.T) {
+	g := newGH(t)
+	route := "POST " + repo + "/statuses/" + sha
+	g.on(route, reply(201, `{}`))
+	long := strings.Repeat("waiting for a person ", 20)
+	if err := g.SetStatus(ctx, ref, sha, forge.CommitStatus{State: forge.StatusPending, Description: "  two\nlines ", URL: "https://x/pr"}); err != nil {
+		t.Fatal(err)
+	}
+	if b := g.body(route); b["state"] != "pending" || b["context"] != "firehose" || b["description"] != "two lines" || b["target_url"] != "https://x/pr" {
+		t.Errorf("body = %v", b)
+	}
+	// GitHub rejects a description of more than 140 characters.
+	g.StatusContext = "review-bot"
+	if err := g.SetStatus(ctx, ref, sha, forge.CommitStatus{State: forge.StatusSuccess, Description: long}); err != nil {
+		t.Fatal(err)
+	}
+	b := g.body(route)
+	if d := []rune(b["description"].(string)); len(d) != 140 || d[139] != '…' {
+		t.Errorf("description has %d characters: %q", len(d), string(d))
+	}
+	if _, has := b["target_url"]; has || b["context"] != "review-bot" {
+		t.Errorf("body = %v", b)
+	}
+	if err := g.SetStatus(ctx, ref, "", forge.CommitStatus{State: forge.StatusSuccess}); err == nil {
+		t.Error("empty SHA: expected an error")
+	}
+}
+
+// Firehose's own status is not CI. A status of the same name that someone
+// else wrote is.
+func TestCIStatusLeavesOutFirehosesOwnStatus(t *testing.T) {
+	history := func(creators ...string) string {
+		var items []string
+		for _, c := range creators {
+			items = append(items, `{"context":"firehose","state":"pending","creator":{"login":"`+c+`"}}`)
+		}
+		return `[{"context":"other","creator":{"login":"ci"}},` + strings.Join(items, ",") + `]`
+	}
+	tests := []struct {
+		name     string
+		statuses string
+		history  string // newest first
+		want     forge.CIState
+		lookups  int
+	}{
+		{"own pending line is ignored", `[{"context":"ci","state":"success"},{"context":"firehose","state":"pending"}]`, history("bot"), forge.CIGreen, 1},
+		{"own line alone is no CI at all", `[{"context":"firehose","state":"pending"}]`, history("bot"), forge.CINone, 1},
+		{"own error line does not make CI red", `[{"context":"ci","state":"success"},{"context":"firehose","state":"error"}]`, history("bot", "bot"), forge.CIGreen, 1},
+		{"someone else's status under the name counts", `[{"context":"ci","state":"success"},{"context":"firehose","state":"failure"}]`, history("mallory"), forge.CIRed, 1},
+		{"someone else overwrote firehose's line", `[{"context":"firehose","state":"pending"}]`, history("mallory", "bot"), forge.CIRunning, 1},
+		{"name in the status but not in the history counts", `[{"context":"firehose","state":"pending"}]`, `[]`, forge.CIRunning, 1},
+		{"no line of that name: the history is not read", `[{"context":"ci","state":"success"}]`, history("bot"), forge.CIGreen, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newGH(t)
+			g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[]}`))
+			g.on("GET "+repo+"/commits/"+sha+"/status", reply(200, `{"statuses":`+tt.statuses+`}`))
+			g.on("GET "+repo+"/commits/"+sha+"/statuses", reply(200, tt.history))
+			st, err := g.CIStatus(ctx, ref, sha)
+			if err != nil || st.State != tt.want {
+				t.Errorf("got %s, %v; want %s", st.State, err, tt.want)
+			}
+			if n := g.called("GET " + repo + "/commits/" + sha + "/statuses"); n != tt.lookups {
+				t.Errorf("history read %d times, want %d", n, tt.lookups)
+			}
+		})
+	}
+
+	// If the history cannot be read, firehose does not guess.
+	g := newGH(t)
+	g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[]}`))
+	g.on("GET "+repo+"/commits/"+sha+"/status", reply(200, `{"statuses":[{"context":"firehose","state":"pending"}]}`))
+	g.on("GET "+repo+"/commits/"+sha+"/statuses", reply(403, `{"message":"no"}`))
+	if _, err := g.CIStatus(ctx, ref, sha); err == nil {
+		t.Error("unreadable history: expected an error")
+	}
+}
+
 func TestCIStatusLogNotReadable(t *testing.T) {
 	g := newGH(t)
 	g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[{"id":5,"name":"a","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}}]}`))

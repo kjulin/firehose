@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,7 +30,16 @@ type checkRun struct {
 	} `json:"app"`
 }
 
-// CIStatus combines the check runs and the commit statuses of sha.
+// commitStatus is one entry of the combined status of a commit: the newest
+// status under each context.
+type commitStatus struct {
+	Context   string `json:"context"`
+	State     string `json:"state"` // success | pending | failure | error
+	TargetURL string `json:"target_url"`
+}
+
+// CIStatus combines the check runs and the commit statuses of sha, without
+// the status firehose itself writes with SetStatus.
 //
 // Nothing reported is "none". Anything not finished is "running", so a failed
 // check only shows once the rest has finished too. Then any failed, cancelled,
@@ -49,18 +59,17 @@ func (c *Client) CIStatus(ctx context.Context, ref forge.ChangeRef, sha string) 
 	if err != nil {
 		return forge.CIStatus{}, err
 	}
-	type status struct {
-		Context   string `json:"context"`
-		State     string `json:"state"` // success | pending | failure | error
-		TargetURL string `json:"target_url"`
-	}
-	var statuses []status
+	var statuses []commitStatus
 	err = pages(ctx, c, commit+"/status", nil, func(p struct {
-		Statuses []status `json:"statuses"`
+		Statuses []commitStatus `json:"statuses"`
 	}) {
 		statuses = append(statuses, p.Statuses...)
 	})
 	if err != nil {
+		return forge.CIStatus{}, err
+	}
+
+	if statuses, err = c.withoutOwnStatus(ctx, commit, statuses); err != nil {
 		return forge.CIStatus{}, err
 	}
 
@@ -111,6 +120,67 @@ func (c *Client) CIStatus(ctx context.Context, ref forge.ChangeRef, sha string) 
 		}
 	}
 	return st, nil
+}
+
+// maxStatusDescription is the longest description GitHub accepts.
+const maxStatusDescription = 140
+
+// SetStatus writes firehose's commit status for sha, under StatusContext.
+func (c *Client) SetStatus(ctx context.Context, ref forge.ChangeRef, sha string, s forge.CommitStatus) error {
+	if sha == "" {
+		return errors.New("github: set status: empty SHA")
+	}
+	desc := strings.Join(strings.Fields(s.Description), " ")
+	if r := []rune(desc); len(r) > maxStatusDescription {
+		desc = string(r[:maxStatusDescription-1]) + "…"
+	}
+	body := map[string]string{"state": string(s.State), "context": c.StatusContext, "description": desc}
+	if s.URL != "" {
+		body["target_url"] = s.URL
+	}
+	_, err := c.do(ctx, http.MethodPost, repoPath(ref.Project)+"/statuses/"+sha, nil, body, nil)
+	return err
+}
+
+// withoutOwnStatus removes firehose's own commit status from statuses, so
+// that firehose does not wait for itself or take its own "waiting for a
+// person" for unfinished CI.
+//
+// The name alone does not decide it: a status under the same name that
+// someone else wrote is CI like any other, or a failing check could be hidden
+// by naming it after firehose. So when the name occurs, the history of the
+// commit's statuses is read, and the status is left out only if its newest
+// entry was written by firehose's own account.
+func (c *Client) withoutOwnStatus(ctx context.Context, commit string, statuses []commitStatus) ([]commitStatus, error) {
+	own := slices.IndexFunc(statuses, func(s commitStatus) bool { return s.Context == c.StatusContext })
+	if own < 0 || c.StatusContext == "" {
+		return statuses, nil
+	}
+	self, err := c.Self(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The history is newest first, so the first entry under the name is the
+	// one the combined status shows.
+	history, err := list[struct {
+		Context string `json:"context"`
+		Creator struct {
+			Login string `json:"login"`
+		} `json:"creator"`
+	}](ctx, c, commit+"/statuses", nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range history {
+		if h.Context != c.StatusContext {
+			continue
+		}
+		if h.Creator.Login != self {
+			return statuses, nil
+		}
+		return slices.Delete(slices.Clone(statuses), own, own+1), nil
+	}
+	return statuses, nil
 }
 
 // tail is an io.Writer that keeps roughly the last max bytes written to it.

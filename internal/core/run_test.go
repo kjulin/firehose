@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1018,6 +1019,131 @@ func TestEscalationCommentsAreShort(t *testing.T) {
 	if seen != 2 {
 		t.Fatalf("the full text is in %d comments, want the status and the escalation comment", seen)
 	}
+}
+
+// statuses returns what the run wrote as commit status, as "state: text".
+func (e *env) statuses() []string {
+	var out []string
+	for _, s := range e.forge.Statuses {
+		if s.Status.URL != e.forge.Change.URL {
+			e.t.Errorf("status %q links to %q", s.Status.Description, s.Status.URL)
+		}
+		out = append(out, short(s.SHA)+" "+string(s.Status.State)+": "+s.Status.Description)
+	}
+	return out
+}
+
+func TestCommitStatusFollowsTheRun(t *testing.T) {
+	stages := func(e *env, last ...string) []string {
+		h := short(e.head)
+		return append([]string{h + " pending: classifying", h + " pending: reviewing", h + " pending: waiting for CI", h + " pending: steward is working"}, last...)
+	}
+	t.Run("merged", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.mustRun(Merged)
+		h := short(e.head)
+		if got, want := e.statuses(), stages(e, h+" pending: approver is judging", h+" success: approved and merged"); !slices.Equal(got, want) {
+			t.Errorf("statuses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		// Done for this commit: a second run writes nothing.
+		e.mustRun(Skipped)
+		if n := len(e.forge.Statuses); n != 6 {
+			t.Errorf("%d statuses after the second run", n)
+		}
+	})
+	t.Run("approved, not merged", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.forge.Change.Labels = []string{"firehose:no-merge"}
+		e.mustRun(Approved)
+		if got := e.statuses(); got[len(got)-1] != short(e.head)+" success: approved" {
+			t.Errorf("last status: %s", got[len(got)-1])
+		}
+	})
+	t.Run("escalated waits for a person", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "Decide whether to keep the cache.", "commit_message": ""}})
+		e.mustRun(Escalated)
+		h := short(e.head)
+		if got, want := e.statuses(), stages(e, h+" pending: waiting for a person: steward: Decide whether to keep the cache."); !slices.Equal(got, want) {
+			t.Errorf("statuses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	})
+	t.Run("pushed", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
+		out := e.mustRun(Pushed)
+		// The line is on the commit that was worked on; the new one starts clean.
+		if got, want := e.statuses(), stages(e, short(e.head)+" success: fix pushed, continues on "+short(out.NewSHA)); !slices.Equal(got, want) {
+			t.Errorf("statuses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	})
+	t.Run("observe mode waits for a person", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.deps.Operator.Observe = nil
+		e.mustRun(Merged)
+		if got := e.statuses(); got[len(got)-1] != short(e.head)+" pending: observe only, would be MERGED; waiting for a person" {
+			t.Errorf("last status: %s", got[len(got)-1])
+		}
+	})
+	t.Run("superseded", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.approverThen(func() { e.forge.SetHead(movedHead) })
+		e.mustRun(Superseded)
+		want := short(e.head) + " success: the head moved from " + short(e.head) + " to " + short(movedHead) + "; run again"
+		if got := e.statuses(); got[len(got)-1] != want {
+			t.Errorf("last status: %s", got[len(got)-1])
+		}
+	})
+	t.Run("switched off while running", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.approverThen(func() { e.forge.Change.Labels = []string{"firehose:off"} })
+		e.mustRun(Skipped)
+		if got := e.statuses(); got[len(got)-1] != short(e.head)+" success: skipped: switched off for this merge request" {
+			t.Errorf("last status: %s", got[len(got)-1])
+		}
+	})
+	t.Run("a failed run does not leave a stage behind", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.forge.Err["Approve"] = errors.New("fake: connection reset")
+		if _, err := e.run(); err == nil {
+			t.Fatal("expected an error")
+		}
+		if got := e.statuses(); got[len(got)-1] != short(e.head)+" error: the run failed; see firehose's logs" {
+			t.Errorf("last status: %s", got[len(got)-1])
+		}
+	})
+	t.Run("a cancelled run still writes the final line", func(t *testing.T) {
+		e := newEnv(t, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		e.steward(fakerunner.Response{Err: context.Canceled, Do: func(runner.Task) error { cancel(); return nil }})
+		if _, err := Run(ctx, e.deps, e.forge.Change.Ref); err == nil {
+			t.Fatal("expected an error")
+		}
+		if got := e.statuses(); !strings.HasSuffix(got[len(got)-1], " error: the run failed; see firehose's logs") {
+			t.Errorf("last status: %s", got[len(got)-1])
+		}
+	})
+	t.Run("skipped at once writes nothing", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.forge.Change.Labels = []string{"firehose:off"}
+		e.mustRun(Skipped)
+		if got := e.statuses(); len(got) != 0 {
+			t.Errorf("statuses: %v", got)
+		}
+	})
+	t.Run("dry run writes nothing", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.deps.DryRun = true
+		e.mustRun(Merged)
+		if got := e.statuses(); len(got) != 0 {
+			t.Errorf("statuses: %v", got)
+		}
+	})
+	t.Run("a forge that refuses the status does not stop the run", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.forge.Err["SetStatus"] = errors.New("fake: 403")
+		e.mustRun(Merged)
+	})
 }
 
 func TestNoPipelineBlocksApproval(t *testing.T) {

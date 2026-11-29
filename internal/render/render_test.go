@@ -187,3 +187,31 @@ func TestEscalationComment(t *testing.T) {
 		t.Errorf("no headline:\n%s", body)
 	}
 }
+
+// An unclosed code block in an agent's text does not swallow what follows.
+func TestUnclosedCodeBlockIsClosed(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"no code", "plain", "plain"},
+		{"closed", "a\n```go\nx\n```\nb", "a\n```go\nx\n```\nb"},
+		{"open", "a\n```go\nx", "a\n```go\nx\n```"},
+		{"open after a closed one", "```\nx\n```\n```\ny", "```\nx\n```\n```\ny\n```"},
+		{"tildes", "~~~\nx", "~~~\nx\n~~~"},
+		{"a longer fence is not closed by a shorter one", "````\n```\nx", "````\n```\nx\n````"},
+		{"a tilde line does not close a backtick block", "```\n~~~\nx", "```\n~~~\nx\n```"},
+		{"a fence with text after it does not close", "```\n``` not a close", "```\n``` not a close\n```"},
+		{"indented by four is not a fence", "    ```\nx", "    ```\nx"},
+	}
+	for _, tt := range tests {
+		if got := closeFence(tt.in); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+
+	s := full()
+	s.StewardSummary = "I ran:\n```\ngo test ./..."
+	body := StatusComment(s)
+	steward := body[strings.Index(body, "<summary>Steward</summary>"):strings.Index(body, "<summary>Approver</summary>")]
+	if strings.Count(steward, "```") != 2 || !strings.Contains(steward, "```\n\n</details>") {
+		t.Errorf("steward section:\n%s", steward)
+	}
+}
