@@ -109,10 +109,11 @@ The user needs the team's agreement for this, and three things only they can pro
 **On GitHub: a workflow.** Read https://github.com/kjulin/firehose/blob/main/docs/github-actions.md and the workflow it links to, and write `.github/workflows/firehose.yml` for this repository from it. Keep these properties, and explain each to the user:
 
 - The trigger is `pull_request_target`, never `pull_request`: the job holds both secrets, and the workflow must come from the default branch, not from the pull request.
-- The job installs a released firehose with `install.sh` and a fixed `FIREHOSE_VERSION` (the version `firehose --version` shows here), and Claude Code at a fixed version. It never checks out or builds the pull request's code.
-- It runs `firehose run` on the pull request's address, with `observe: false` written to a config file only once the team wants firehose to act; without it firehose observes.
+- The job installs a released firehose with `install.sh` and a fixed `FIREHOSE_VERSION`, which is a release tag: `v` plus the version `firehose --version` shows here (`0.1.0` gives `v0.1.0`). A `dev` build has no release to pin, so ask the user for a tag. and Claude Code at a fixed version. It never checks out or builds the pull request's code.
+- It runs `firehose run` on the pull request's address with `--config` pointing at a file the job writes, as the reference workflow does (a missing file is an error). Write `observe: true` in that file at first; the team changes it to `observe: false` when it wants firehose to act.
 - Exit codes 10 and 20 count as success. The workflow has exactly one job. Runs are never cancelled.
 - Actions are pinned to a commit.
+- Copy these from the reference workflow unchanged: the `on:` block with the `opened`, `synchronize` and `labeled` types and its `if:` filter (label opt-in needs `labeled`; fork pull requests are skipped), `permissions: contents: read`, a concurrency group per pull request, the install of `bubblewrap` and `socat` and the AppArmor sysctl the steward's sandbox needs, and the unsetting of empty credential variables before `firehose run`.
 
 Open a merge request with the workflow. It is a change to CI, so firehose itself will give it the top tier, and a person merges it. The secrets are `FIREHOSE_GITHUB_TOKEN` and `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`; the user adds them in the repository's settings, or with `gh secret set <NAME>` in their own terminal.
 
