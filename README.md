@@ -128,7 +128,7 @@ The watcher holds the forge token and starts the agents, so run it under an acco
 
 ## Where to see it on the merge request
 
-- **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI.
+- **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI. When firehose runs as a GitHub Actions job, it also leaves out the checks of its own workflow, so that it does not wait for itself.
 - **In one comment per commit:** the result, the reason and a line of facts, with the details folded.
 - **In review threads:** one per finding.
 

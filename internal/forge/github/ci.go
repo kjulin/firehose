@@ -25,6 +25,7 @@ type checkRun struct {
 	Status     string `json:"status"`     // queued | in_progress | completed | waiting | requested | pending
 	Conclusion string `json:"conclusion"` // success | failure | neutral | cancelled | skipped | timed_out | action_required | stale | startup_failure
 	HTMLURL    string `json:"html_url"`
+	DetailsURL string `json:"details_url"`
 	App        *struct {
 		Slug string `json:"slug"`
 	} `json:"app"`
@@ -70,6 +71,10 @@ func (c *Client) CIStatus(ctx context.Context, ref forge.ChangeRef, sha string) 
 	}
 
 	if statuses, err = c.withoutOwnStatus(ctx, commit, statuses); err != nil {
+		return forge.CIStatus{}, err
+	}
+
+	if runs, err = c.withoutOwnRuns(ctx, ref.Project, runs); err != nil {
 		return forge.CIStatus{}, err
 	}
 
@@ -120,6 +125,81 @@ func (c *Client) CIStatus(ctx context.Context, ref forge.ChangeRef, sha string) 
 		}
 	}
 	return st, nil
+}
+
+type workflowRun struct {
+	Path  string `json:"path"`  // ".github/workflows/x.yml", sometimes followed by "@ref"
+	Event string `json:"event"` // what started the run
+}
+
+var actionsRunRE = regexp.MustCompile(`/actions/runs/(\d+)(?:/|$)`)
+
+// withoutOwnRuns removes the checks that firehose's own GitHub Actions
+// workflow produces, when firehose runs as a job of one. Otherwise the job
+// would wait for itself: it is a check on the very commit whose checks it
+// waits for. Earlier runs of the same workflow on the commit are left out
+// too, or a cancelled one would count as failed CI for good.
+//
+// A check is firehose's own only if it belongs to the workflow run firehose
+// is in, or to another run of the same workflow file that was not started by
+// a "pull_request" event. Runs started by that event use the workflow file
+// from the pull request, so its author decides what they do, and a failing
+// job could be hidden in a file of the same name. The name of a check is
+// never what decides.
+func (c *Client) withoutOwnRuns(ctx context.Context, project string, runs []checkRun) ([]checkRun, error) {
+	if c.OwnRunID == 0 {
+		return runs, nil
+	}
+	var out []checkRun
+	for _, r := range runs {
+		own, err := c.ownRun(ctx, project, r)
+		if err != nil {
+			return nil, err
+		}
+		if !own {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) ownRun(ctx context.Context, project string, r checkRun) (bool, error) {
+	if r.App == nil || r.App.Slug != "github-actions" {
+		return false, nil
+	}
+	m := actionsRunRE.FindStringSubmatch(r.DetailsURL)
+	if m == nil {
+		m = actionsRunRE.FindStringSubmatch(r.HTMLURL)
+	}
+	if m == nil {
+		return false, nil
+	}
+	id, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return false, nil
+	}
+	if id == c.OwnRunID {
+		return true, nil
+	}
+	if c.OwnWorkflow == "" {
+		return false, nil
+	}
+	c.mu.Lock()
+	wr, known := c.workflow[id]
+	c.mu.Unlock()
+	if !known {
+		if _, err := c.do(ctx, http.MethodGet, repoPath(project)+"/actions/runs/"+m[1], nil, nil, &wr); err != nil {
+			return false, fmt.Errorf("github: reading workflow run %s to tell firehose's own checks from CI (the token needs read access to Actions): %w", m[1], err)
+		}
+		c.mu.Lock()
+		if c.workflow == nil {
+			c.workflow = map[int64]workflowRun{}
+		}
+		c.workflow[id] = wr
+		c.mu.Unlock()
+	}
+	path, _, _ := strings.Cut(wr.Path, "@")
+	return path == c.OwnWorkflow && wr.Event != "pull_request", nil
 }
 
 // maxStatusDescription is the longest description GitHub accepts.

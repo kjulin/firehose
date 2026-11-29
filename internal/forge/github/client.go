@@ -43,8 +43,16 @@ type Client struct {
 	// firehose runs under elsewhere on the same repository.
 	StatusAccounts []string
 
-	mu   sync.Mutex
-	self string
+	// OwnRunID and OwnWorkflow say that firehose itself runs as a GitHub
+	// Actions job: the ID of its workflow run, and the path of its workflow
+	// file, such as ".github/workflows/firehose.yml". CIStatus leaves out the
+	// checks of that run and of other runs of that workflow; see ownRun.
+	OwnRunID    int64
+	OwnWorkflow string
+
+	mu       sync.Mutex
+	self     string
+	workflow map[int64]workflowRun // by run ID; a run never changes its workflow
 }
 
 // New returns a client for the GitHub instance whose web address is baseURL:

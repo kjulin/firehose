@@ -435,6 +435,86 @@ func TestCIStatusLeavesOutFirehosesOwnStatus(t *testing.T) {
 	}
 }
 
+// As a GitHub Actions job, firehose is a check on the commit it waits for.
+func TestCIStatusLeavesOutFirehosesOwnWorkflow(t *testing.T) {
+	check := func(name, status, conclusion, app string, run int) string {
+		return fmt.Sprintf(`{"id":%d,"name":%q,"status":%q,"conclusion":%q,"details_url":"https://github.com/o/r/actions/runs/%d/job/1","app":{"slug":%q}}`, run, name, status, conclusion, run, app)
+	}
+	const own = ".github/workflows/firehose.yml"
+	tests := []struct {
+		name     string
+		runID    int64
+		workflow string
+		checks   []string
+		runs     map[int]string // other workflow runs, as the API describes them
+		want     forge.CIState
+		lookups  int
+	}{
+		{"own job in progress is not waited for", 100, own,
+			[]string{check("tests", "completed", "success", "github-actions", 7), check("firehose", "in_progress", "", "github-actions", 100)},
+			map[int]string{7: `{"path":".github/workflows/ci.yml","event":"pull_request"}`}, forge.CIGreen, 1},
+		{"own job alone is no CI", 100, own,
+			[]string{check("firehose", "in_progress", "", "github-actions", 100)}, nil, forge.CINone, 0},
+		{"an earlier cancelled run of the same workflow is not failed CI", 100, own,
+			[]string{check("tests", "completed", "success", "github-actions", 7), check("firehose", "completed", "cancelled", "github-actions", 90)},
+			map[int]string{7: `{"path":".github/workflows/ci.yml","event":"push"}`, 90: `{"path":".github/workflows/firehose.yml@refs/heads/main","event":"pull_request_target"}`}, forge.CIGreen, 2},
+		{"same file name, run from the pull request's own copy: that is CI", 100, own,
+			[]string{check("firehose", "completed", "failure", "github-actions", 91)},
+			map[int]string{91: `{"path":".github/workflows/firehose.yml","event":"pull_request"}`}, forge.CIRed, 1},
+		{"a check named firehose from another workflow is CI", 100, own,
+			[]string{check("firehose", "completed", "failure", "github-actions", 7)},
+			map[int]string{7: `{"path":".github/workflows/ci.yml","event":"pull_request"}`}, forge.CIRed, 1},
+		{"a check of another app with the same run number is CI", 100, own,
+			[]string{check("deploy", "completed", "failure", "some-app", 100)}, nil, forge.CIRed, 0},
+		{"without a known workflow only the own run is left out", 100, "",
+			[]string{check("firehose", "in_progress", "", "github-actions", 100), check("firehose", "completed", "cancelled", "github-actions", 90)},
+			nil, forge.CIRed, 0},
+		{"outside Actions nothing is left out", 0, "",
+			[]string{check("firehose", "in_progress", "", "github-actions", 100)}, nil, forge.CIRunning, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newGH(t)
+			g.OwnRunID, g.OwnWorkflow = tt.runID, tt.workflow
+			g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[`+strings.Join(tt.checks, ",")+`]}`))
+			g.on("GET "+repo+"/commits/"+sha+"/status", reply(200, `{"statuses":[]}`))
+			for id, body := range tt.runs {
+				g.on(fmt.Sprintf("GET %s/actions/runs/%d", repo, id), reply(200, body))
+			}
+			// A failed check has its log fetched; the test does not care.
+			for _, id := range []int{7, 90, 91, 100} {
+				g.on(fmt.Sprintf("GET %s/actions/jobs/%d/logs", repo, id), reply(404, `{}`))
+			}
+			lookups := func() int {
+				n := 0
+				for id := range tt.runs {
+					n += g.called(fmt.Sprintf("GET %s/actions/runs/%d", repo, id))
+				}
+				return n
+			}
+			for i := 0; i < 2; i++ { // the second time, what a run is comes from memory
+				st, err := g.CIStatus(ctx, ref, sha)
+				if err != nil || st.State != tt.want {
+					t.Fatalf("got %s, %v; want %s", st.State, err, tt.want)
+				}
+			}
+			if n := lookups(); n != tt.lookups {
+				t.Errorf("%d workflow run lookups, want %d", n, tt.lookups)
+			}
+		})
+	}
+
+	// If a run cannot be read, firehose does not guess that it is its own.
+	g := newGH(t)
+	g.OwnRunID, g.OwnWorkflow = 100, own
+	g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[`+check("x", "completed", "failure", "github-actions", 7)+`]}`))
+	g.on("GET "+repo+"/commits/"+sha+"/status", reply(200, `{"statuses":[]}`))
+	g.on("GET "+repo+"/actions/runs/7", reply(403, `{"message":"Resource not accessible"}`))
+	if _, err := g.CIStatus(ctx, ref, sha); err == nil || !strings.Contains(err.Error(), "read access to Actions") {
+		t.Errorf("unreadable run: err = %v", err)
+	}
+}
+
 func TestCIStatusLogNotReadable(t *testing.T) {
 	g := newGH(t)
 	g.on("GET "+repo+"/commits/"+sha+"/check-runs", reply(200, `{"check_runs":[{"id":5,"name":"a","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}}]}`))
