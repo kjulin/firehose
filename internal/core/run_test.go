@@ -105,7 +105,6 @@ func newEnv(t *testing.T, edit func(dir string)) *env {
 	})
 	e.forge.Remote = forge.GitRemote{URL: e.remote}
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "1"}}
-	e.forge.Perms["alice"] = forge.PermWrite
 
 	e.runner = &fakerunner.Runner{Script: map[runner.Role][]fakerunner.Response{
 		runner.RoleReviewer: {{Output: map[string]any{"summary": "fine", "findings": []any{}}}},
@@ -213,11 +212,11 @@ func TestApproveOnlyAboveMergeCeiling(t *testing.T) {
 	if len(e.forge.Approved) != 1 || len(e.forge.Merged) != 0 {
 		t.Fatalf("approved %v merged %v", e.forge.Approved, e.forge.Merged)
 	}
-	// Already approved for this commit: a second run does nothing.
-	before := len(e.runner.Calls)
+	// Run never asks what it did before: a second run on the same commit is
+	// a full run.
 	e.mustRun(Approved)
-	if len(e.runner.Calls) != before || len(e.forge.Approved) != 1 {
-		t.Fatal("agents ran again after approval")
+	if e.calls(runner.RoleReviewer) != 2 || e.calls(runner.RoleApprover) != 2 {
+		t.Fatalf("reviewer ran %d times, approver %d", e.calls(runner.RoleReviewer), e.calls(runner.RoleApprover))
 	}
 }
 
@@ -825,18 +824,13 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 		reason   string
 	}{
 		{"off label", func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped, 0, "switched off"},
-		{"off comment", func(e *env) { e.forge.AddComment("alice", "/firehose off") }, Skipped, 0, "switched off"},
 		{"no-approve label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-approve"} }, Escalated, 0, "approval was switched off"},
-		{"approve off comment", func(e *env) { e.forge.AddComment("alice", "/firehose approve off") }, Escalated, 0, "approval was switched off"},
 		{"review thread", func(e *env) { e.forge.AddThread("alice", "Please wait.", false) }, Escalated, 0, "1 unresolved review thread(s) from people"},
 		{"draft", func(e *env) { e.forge.Change.Draft = true }, Escalated, 0, "merge request is a draft"},
 		{"conflict", func(e *env) { e.forge.Change.HasConflicts = true }, Escalated, 0, "merge request has conflicts"},
 		{"closed", func(e *env) { e.forge.Change.State = forge.StateClosed }, Skipped, 0, "merge request is closed"},
 		{"merged", func(e *env) { e.forge.Change.State = forge.StateMerged }, Skipped, 0, "merge request is merged"},
 		{"no-merge label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-merge"} }, Approved, 1, ""},
-		{"merge off comment", func(e *env) { e.forge.AddComment("alice", "/firehose merge off") }, Approved, 1, ""},
-		// Someone without write access cannot stop it.
-		{"comment without permission", func(e *env) { e.forge.AddComment("mallory", "/firehose off") }, Merged, 1, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -864,57 +858,6 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// When the permission of the person who wrote a command cannot be read, the
-// command is not silently dropped: nothing is approved.
-func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheApproval(t *testing.T) {
-	e := newEnv(t, nil)
-	e.approverThen(func() {
-		e.forge.AddComment("alice", "/firehose off")
-		e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
-	})
-	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
-		t.Fatalf("err = %v", err)
-	}
-	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
-		t.Fatal("approved or merged")
-	}
-}
-
-// The same holds at the two earlier reads. The one after CI is the last check
-// before a steward fix is pushed, so a dropped "off" there would push it.
-func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheRunAtTheStart(t *testing.T) {
-	e := newEnv(t, nil)
-	e.forge.AddComment("alice", "/firehose off")
-	e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
-	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
-		t.Fatalf("err = %v", err)
-	}
-	if len(e.runner.Calls) != 0 {
-		t.Fatalf("agents ran: %+v", e.runner.Calls)
-	}
-}
-
-func TestBrakeWhoseAuthorCannotBeVerifiedStopsTheStewardAfterCI(t *testing.T) {
-	e := newEnv(t, nil)
-	e.steward(fixResponse(t, "src/a.txt", "one\ntwo\nthree\n"))
-	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}, {State: forge.CIGreen, PipelineID: "1"}}
-	e.forge.OnCIStatus = func(n int) {
-		if n == 2 {
-			e.forge.AddComment("alice", "/firehose steward off")
-			e.forge.Err["PermissionOf"] = errors.New("fake: connection reset")
-		}
-	}
-	if _, err := e.run(); err == nil || !strings.Contains(err.Error(), "could not verify whether alice may set /firehose commands") {
-		t.Fatalf("err = %v", err)
-	}
-	if e.calls(runner.RoleReviewer) != 1 || e.calls(runner.RoleSteward) != 0 {
-		t.Fatalf("reviewer ran %d times, steward %d", e.calls(runner.RoleReviewer), e.calls(runner.RoleSteward))
-	}
-	if got := git(t, e.remote, "rev-parse", "refs/heads/feature"); got != e.head {
-		t.Fatal("a steward fix was pushed")
 	}
 }
 
@@ -1190,7 +1133,7 @@ func TestBrakeSetWhileTheApproverRunsStopsTheSteward(t *testing.T) {
 		want  Result
 	}{
 		"steward off": {func(e *env) { e.forge.Change.Labels = []string{"firehose:no-steward"} }, Escalated},
-		"off":         {func(e *env) { e.forge.AddComment("alice", "/firehose off") }, Skipped},
+		"off":         {func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, nil)
@@ -1286,7 +1229,9 @@ func TestAgentErrorEscalates(t *testing.T) {
 	}
 }
 
-func TestReviewRunsOncePerSHA(t *testing.T) {
+// Run takes no result over from an earlier run on the same commit. A finding
+// it already posted is not posted a second time.
+func TestASecondRunOnTheSameCommitIsFresh(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"summary": "one issue", "findings": []any{
 		map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
@@ -1295,11 +1240,8 @@ func TestReviewRunsOncePerSHA(t *testing.T) {
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{rejection} // in both runs
 	e.mustRun(Escalated)
 	e.mustRun(Escalated)
-	if e.calls(runner.RoleReviewer) != 1 {
-		t.Fatalf("reviewer ran %d times", e.calls(runner.RoleReviewer))
-	}
-	if e.calls(runner.RoleSteward) != 2 {
-		t.Fatalf("steward ran %d times", e.calls(runner.RoleSteward))
+	if e.calls(runner.RoleReviewer) != 2 || e.calls(runner.RoleApprover) != 2 || e.calls(runner.RoleSteward) != 2 {
+		t.Fatalf("reviewer %d, approver %d, steward %d", e.calls(runner.RoleReviewer), e.calls(runner.RoleApprover), e.calls(runner.RoleSteward))
 	}
 	if len(e.forge.Findings) != 1 {
 		t.Fatalf("findings posted %d times", len(e.forge.Findings))
@@ -1318,28 +1260,23 @@ func TestForgedMarkerFromAnotherUserIsIgnored(t *testing.T) {
 }
 
 func TestOverrides(t *testing.T) {
-	t.Run("off by permitted user", func(t *testing.T) {
+	t.Run("off", func(t *testing.T) {
 		e := newEnv(t, nil)
-		e.forge.AddComment("alice", "/firehose off")
+		e.forge.Change.Labels = []string{"firehose:off"}
 		e.mustRun(Skipped)
-		if len(e.runner.Calls) != 0 {
-			t.Fatal("agents ran")
+		// Preflight needs the merge request and nothing else from the forge.
+		if len(e.runner.Calls) != 0 || len(e.forge.Comments) != 0 {
+			t.Fatal("agents ran, or something was written")
 		}
 	})
-	t.Run("off by stranger is ignored", func(t *testing.T) {
-		e := newEnv(t, nil)
-		e.forge.AddComment("mallory", "/firehose off")
-		e.mustRun(Merged)
-	})
-	t.Run("on undoes off", func(t *testing.T) {
+	t.Run("a comment is not a switch", func(t *testing.T) {
 		e := newEnv(t, nil)
 		e.forge.AddComment("alice", "/firehose off")
-		e.forge.AddComment("alice", "/firehose on")
 		e.mustRun(Merged)
 	})
 	t.Run("approve off makes verdict advisory", func(t *testing.T) {
 		e := newEnv(t, nil)
-		e.forge.AddComment("alice", "/firehose approve off")
+		e.forge.Change.Labels = []string{"firehose:no-approve"}
 		e.mustRun(Escalated)
 		if len(e.forge.Approved) != 0 {
 			t.Fatal("approved")

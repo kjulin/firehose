@@ -295,6 +295,9 @@ func (r *Repo) NewRun(ctx context.Context, sha string) (*Run, error) {
 	}
 	w := &Run{Root: root, Worktree: filepath.Join(root, "repo"), Work: filepath.Join(root, "work"), repo: r}
 	if err = os.Mkdir(w.Work, 0o700); err == nil {
+		err = os.Mkdir(filepath.Join(root, "logs"), 0o700)
+	}
+	if err == nil {
 		_, err = r.git().run(ctx, "worktree", "add", "--quiet", "--detach", w.Worktree, sha)
 	}
 	if err == nil {

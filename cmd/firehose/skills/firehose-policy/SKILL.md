@@ -196,7 +196,7 @@ Going live, in order:
 These can only tighten the policy:
 
 - Labels: `firehose:off`, `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`
-- Comments from users who can push: `/firehose off`, `/firehose steward off`, `/firehose approve off`, `/firehose merge off`, and `on` to undo.
+- Labels are the only switches; there are no comment commands. A label must exist in the project before anyone can set it.
 
 ## When a result is surprising
 

@@ -104,9 +104,6 @@ type historyRec struct {
 	Reviewed []reviewedRec `json:"reviewed_commits"`
 	// EarlierCostUSD is what the agents cost on other commits.
 	EarlierCostUSD float64 `json:"earlier_cost_usd"`
-	// AgentPass is the classifier agent's answer for this commit, when an
-	// earlier run on it already asked.
-	AgentPass *AgentPass `json:"agent_pass,omitempty"`
 	// PostedFindings are the keys of the finding threads that exist.
 	PostedFindings []string `json:"posted_findings"`
 	// FixRoundsUsed counts the steward's commits on this merge request.

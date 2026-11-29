@@ -13,18 +13,10 @@ import (
 	"github.com/kjulin/firehose/internal/workspace"
 )
 
-// review has the reviewer agent review the commit, once: a later run on the
-// same commit finds the review in the work directory, restored from the merge
-// request. The findings become threads, and the review is written down.
+// review has the reviewer agent review the commit. The findings become
+// threads, and the review is written down.
 func (it *iteration) review() *end {
 	ev := it.Events
-	var rev reviewRec
-	if ok, err := it.work.get(fileReview, &rev); err != nil {
-		return it.fail(err)
-	} else if ok {
-		ev.Infof("review", "already reviewed: %s", countBySeverity(rev.Findings))
-		return nil
-	}
 	var mr mrRec
 	var hist historyRec
 	if err := it.work.must(fileMR, &mr); err != nil {
@@ -48,7 +40,7 @@ func (it *iteration) review() *end {
 	} else if esc != "" {
 		return it.needsPerson(esc)
 	}
-	rev = reviewRec{
+	rev := reviewRec{
 		Round: len(hist.Reviewed) + 1, Summary: answer.Summary, Findings: orEmpty(answer.Findings),
 		Base: mr.BaseSHA, Truncated: workspace.Truncated(patch),
 	}

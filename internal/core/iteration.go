@@ -104,7 +104,8 @@ type iteration struct {
 	remote forge.GitRemote
 	repo   *workspace.Repo
 	run    *workspace.Run
-	work   *workdir // nil until open has decided that the iteration takes place
+	seen   *seen    // what preflight read, for prepare
+	work   *workdir // nil until prepare: before that the iteration leaves no record
 
 	agentRuns int  // agent calls so far, for transcript names
 	statusSet bool // a commit status was written, so the run must leave a final one

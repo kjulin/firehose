@@ -24,12 +24,20 @@
 
 People can switch parts of firehose off for a single merge request. These can only tighten the policy.
 
-- Labels: `firehose:off`, `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`
-- Comments, from users who can push to the project: `/firehose off`, `/firehose steward off`, `/firehose approve off`, `/firehose merge off` (and `on` to undo an earlier `off`)
+| Label | Effect |
+|---|---|
+| `firehose:off` | Firehose does nothing on this merge request. |
+| `firehose:no-steward` | No fixes are pushed. |
+| `firehose:no-approve` | Firehose does not approve; its approver's verdict is passed on as advice. |
+| `firehose:no-merge` | Firehose approves but does not merge. |
+
+Labels are the only switches. The forge decides who may set a label, and a label must exist in the project before it can be set. There are no comment commands.
+
+`firehose run` always runs a full, fresh iteration when the merge request is open, the policy enables it and it has no `firehose:off` label. It does not look at what an earlier run did, also not on the same commit. Deciding whether a run is due is the watcher's job.
 
 An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
 
-Immediately before it approves, firehose reads the labels, the `/firehose` comments, the review threads, draft status and conflicts again, so these also stop an approval while an iteration is running. CI is not read again, and a steward fix that is already running is still pushed.
+Immediately before it approves, firehose reads the labels, the review threads, draft status and conflicts again, so these also stop an approval while an iteration is running. CI is not read again, and a steward fix that is already running is still pushed.
 
 If the forge itself refuses the approval, for example because firehose runs under the author's own account, the iteration ends as `ESCALATED` with the forge's reason.
 

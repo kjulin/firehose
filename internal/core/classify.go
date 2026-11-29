@@ -6,13 +6,13 @@ import (
 
 	"github.com/kjulin/firehose/internal/classify"
 	"github.com/kjulin/firehose/internal/config"
+	"github.com/kjulin/firehose/internal/forge"
 	"github.com/kjulin/firehose/internal/roles"
 	"github.com/kjulin/firehose/internal/runner"
 )
 
-// classify sets the risk tier. The rules are evaluated on every run; the
-// classifier agent is asked once per commit and can only raise what the rules
-// say. It writes the tier and why, and what the policy allows at that tier.
+// classify sets the risk tier. The rules are evaluated first; the classifier
+// agent can only raise what they say. It writes the tier and why, and what the policy allows at that tier.
 func (it *iteration) classify() *end {
 	ev := it.Events
 	var mr mrRec
@@ -23,6 +23,7 @@ func (it *iteration) classify() *end {
 	if err := it.work.must(fileHistory, &hist); err != nil {
 		return it.fail(err)
 	}
+	it.status(forge.StatusPending, "classifying")
 	df, facts, err := it.facts(mr.change(), mr.BaseSHA)
 	if err != nil {
 		return it.fail(err)
@@ -31,7 +32,7 @@ func (it *iteration) classify() *end {
 	if err != nil {
 		return it.fail(err)
 	}
-	cl := classifyRec{Tier: res.Tier, Tiers: it.policy.Tiers, Rules: []RuleHit{}, AgentPass: hist.AgentPass}
+	cl := classifyRec{Tier: res.Tier, Tiers: it.policy.Tiers, Rules: []RuleHit{}}
 	var hits []string
 	for _, f := range res.Fired {
 		cl.Rules = append(cl.Rules, RuleHit{ID: f.ID, Tier: f.Tier, Reason: f.Reason})
@@ -47,15 +48,13 @@ func (it *iteration) classify() *end {
 	}
 
 	if it.policy.Classifier.AgentPass {
-		if cl.AgentPass == nil {
-			var answer roles.ClassifierResult
-			if esc, err := it.agent(runner.RoleClassifier, "classify", roles.ClassifierSchema(it.policy.Tiers), &answer); err != nil {
-				return it.fail(err)
-			} else if esc != "" {
-				return it.needsPerson(esc)
-			}
-			cl.AgentPass = &AgentPass{Tier: answer.Tier, Reasons: answer.Reasons}
+		var answer roles.ClassifierResult
+		if esc, err := it.agent(runner.RoleClassifier, "classify", roles.ClassifierSchema(it.policy.Tiers), &answer); err != nil {
+			return it.fail(err)
+		} else if esc != "" {
+			return it.needsPerson(esc)
 		}
+		cl.AgentPass = &AgentPass{Tier: answer.Tier, Reasons: answer.Reasons}
 		raised := it.policy.Raise(cl.Tier, cl.AgentPass.Tier)
 		if raised != cl.Tier {
 			ev.Infof("classify", "agent pass: raised to %s: %s", raised, oneLine(strings.Join(cl.AgentPass.Reasons, "; ")))
