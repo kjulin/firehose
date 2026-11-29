@@ -108,6 +108,8 @@ type iteration struct {
 
 	agentRuns int  // agent calls so far, for transcript names
 	statusSet bool // a commit status was written, so the run must leave a final one
+
+	saidNotEnabled bool // a dry run said once that a real run would skip this
 }
 
 // end is how an iteration ends. A stage returns one to stop the pipeline;

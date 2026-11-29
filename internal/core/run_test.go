@@ -1280,8 +1280,12 @@ func TestReviewResolvesItsOwnEarlierThreads(t *testing.T) {
 	e := newEnv(t, nil)
 	mine := e.forge.AddThread(e.forge.SelfName, "**major: Wrong**\n\nIt is wrong.", false)
 	theirs := e.forge.AddThread("bob", "please rename this", false)
+	answered := e.forge.AddThread(e.forge.SelfName, "**minor: Odd**\n\nIt is odd.", false)
+	e.forge.AddThread("bob", "keep this open, I will decide", false)
+	e.forge.Comments[len(e.forge.Comments)-1].ThreadID = answered.ThreadID
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{
-		"summary": "the earlier finding is fixed", "findings": []any{}, "resolved": []string{mine.ThreadID, theirs.ThreadID, "no-such-thread"},
+		"summary": "the earlier finding is fixed", "findings": []any{},
+		"resolved": []string{mine.ThreadID, theirs.ThreadID, answered.ThreadID, "no-such-thread"},
 	}}}
 	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
 	e.mustRun(Escalated) // bob's thread is still open
@@ -1294,6 +1298,10 @@ func TestReviewResolvesItsOwnEarlierThreads(t *testing.T) {
 		case theirs.ThreadID:
 			if c.Resolved {
 				t.Error("a thread that a person opened was resolved")
+			}
+		case answered.ThreadID:
+			if c.Resolved {
+				t.Error("a thread in which a person answered was resolved")
 			}
 		}
 	}

@@ -65,7 +65,8 @@ func (it *iteration) enabled(cr forge.ChangeRequest) *end {
 	// A dry run with a local policy is someone trying a policy out, often on
 	// a merge request that has no opt-in label yet.
 	if on || (it.DryRun && it.LocalPolicy != nil) {
-		if !on && it.work == nil { // said once, before the run begins
+		if !on && !it.saidNotEnabled {
+			it.saidNotEnabled = true
 			it.Events.Infof("config", "enabled_when is false: a real run would skip this merge request; continuing because this is a dry run with --policy")
 		}
 		return nil

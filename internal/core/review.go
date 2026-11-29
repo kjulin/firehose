@@ -47,17 +47,10 @@ func (it *iteration) review() *end {
 	return nil
 }
 
-// post puts a review on the merge request: its summary as a comment, each
-// finding as a thread on the diff, and the earlier threads that no longer
-// hold as resolved. In a dry run the forge writes nothing.
+// post puts a review on the merge request: each finding as a thread on the
+// diff, the earlier threads that no longer hold as resolved, and then its
+// summary as a comment. In a dry run the forge writes nothing.
 func (it *iteration) post(rev reviewRec) error {
-	summary := render.ReviewComment(render.Review{
-		SHA: short(it.head), Summary: rev.Summary, Count: countBySeverity(rev.Findings), Resolved: len(rev.Resolved),
-	})
-	summary = strings.ReplaceAll(summary, "<!--", "&lt;!--") + "<!-- " + reviewKey(it.head) + " -->"
-	if err := it.Forge.UpsertComment(it.ctx, it.ref, reviewKey(it.head), summary); err != nil {
-		return err
-	}
 	for _, f := range rev.Findings {
 		body := fmt.Sprintf("**%s: %s**\n\n%s", f.Severity, oneLine(f.Title), strings.TrimSpace(f.Body))
 		if err := it.Forge.PostFinding(it.ctx, it.ref, it.head, f, body); err != nil {
@@ -69,12 +62,18 @@ func (it *iteration) post(rev reviewRec) error {
 			return fmt.Errorf("resolving thread %s: %w", id, err)
 		}
 	}
-	return nil
+	// The summary comes last, so that what it counts exists.
+	summary := render.ReviewComment(render.Review{
+		SHA: short(it.head), Summary: rev.Summary, Count: countBySeverity(rev.Findings), Resolved: len(rev.Resolved),
+	})
+	summary = strings.ReplaceAll(summary, "<!--", "&lt;!--") + "<!-- " + reviewKey(it.head) + " -->"
+	return it.Forge.UpsertComment(it.ctx, it.ref, reviewKey(it.head), summary)
 }
 
 // ownOpenThreads returns those of ids that are unresolved review threads
-// which firehose opened itself, going by the comments in the work directory.
-// The reviewer's word does not close what a person wrote.
+// which firehose opened and in which nobody else has written, going by the
+// comments in the work directory. The reviewer's word does not close what a
+// person wrote.
 func (it *iteration) ownOpenThreads(ids []string) ([]string, error) {
 	var recs []commentRec
 	if err := it.work.must(fileComments, &recs); err != nil {
@@ -87,6 +86,13 @@ func (it *iteration) ownOpenThreads(ids []string) ([]string, error) {
 		}
 		seen[c.Thread] = true // a thread belongs to whoever opened it
 		mine[c.Thread] = c.ByFirehose && c.Resolvable && !c.Resolved
+	}
+	// A thread in which a person answered is no longer firehose's alone:
+	// resolving it would fold their words away.
+	for _, c := range recs {
+		if !c.ByFirehose {
+			mine[c.Thread] = false
+		}
 	}
 	out := []string{}
 	for _, id := range ids {
