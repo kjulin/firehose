@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kjulin/firehose/internal/forge"
 	"github.com/kjulin/firehose/internal/runner"
 	fakerunner "github.com/kjulin/firehose/internal/runner/fake"
 )
@@ -233,5 +234,24 @@ func TestWorkdir(t *testing.T) {
 	}
 	if err := w.verify(); err == nil {
 		t.Fatal("verify passed on a changed file")
+	}
+}
+
+// The approval gate counts unresolved threads from comments.json, so a
+// thread must stay in it even when its opening note has no text left.
+func TestAThreadWithNoTextStaysInTheComments(t *testing.T) {
+	in := []forge.Comment{
+		{ID: "1", ThreadID: "t1", Author: "ann", Resolvable: true, Body: ""},
+		{ID: "2", ThreadID: "t1", Author: "bot", Resolvable: true, Body: "reply"},
+		{ID: "3", Author: "bot", Body: "<!-- firehose:v1:status:abc {} -->"},
+		{ID: "4", Author: "sys", System: true, Body: "added a label"},
+	}
+	recs := newCommentRecs(in, "bot")
+	if len(recs) != 2 {
+		t.Fatalf("got %d comments, want the two of the thread: %+v", len(recs), recs)
+	}
+	open := unresolvedHumanThreads(forgeComments(recs), "bot")
+	if len(open) != 1 || open[0].Author != "ann" {
+		t.Fatalf("the thread ann opened must count as unresolved, got %+v", open)
 	}
 }

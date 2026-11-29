@@ -55,8 +55,10 @@ func (m mrRec) change() forge.ChangeRequest {
 }
 
 // commentRec is one comment, oldest first in the file. Firehose's hidden
-// markers are removed from the text, and notes the platform generated itself
-// are left out.
+// markers are removed from the text. Notes the platform generated itself are
+// left out, and so are comments with nothing left to read, unless they are
+// part of a review thread: the approval gate counts those threads from this
+// file, so none may go missing from it.
 type commentRec struct {
 	ID         string    `json:"id"`
 	Thread     string    `json:"thread,omitempty"`
@@ -74,7 +76,7 @@ func newCommentRecs(comments []forge.Comment, self string) []commentRec {
 	recs := []commentRec{}
 	for _, c := range comments {
 		body := stripMarkers(c.Body)
-		if c.System || body == "" {
+		if c.System || (body == "" && !c.Resolvable) {
 			continue
 		}
 		recs = append(recs, commentRec{
