@@ -1,0 +1,21 @@
+# Security model
+
+- **Only firehose holds the forge token.** Agents get files to read and return a structured result. Firehose itself posts, commits, pushes, approves and merges.
+- **Everything is pinned to a commit.** Approval and merge are sent with the expected commit, so the forge refuses them if someone pushed in between. A push is a compare-and-swap on the branch.
+- **The reviewer, classifier and approver are read-only.** They have no shell, no web access and no edit tools.
+- **The steward runs in Claude Code's sandbox.** It can write only inside the checkout and a build-result cache that is empty at the start of each run, cannot read credential locations, and can reach only the hosts on `sandbox.network_allow`. The forge host is never allowed, so a stolen token could not be used.
+- **The checkout is treated as hostile.** Project-level Claude Code configuration in the merge request (hooks, MCP servers, `CLAUDE.md`) is not loaded.
+- **Nothing containing the token leaves.** Firehose refuses to post a comment or push a diff that contains the forge token, in plain or encoded form.
+- **State lives on the merge request**, in comments by the firehose identity. Comments by anyone else are never read as state.
+- **Agents cannot commit.** Firehose commits exactly the files it checked against the allowed paths.
+
+For real approvals, give firehose its own identity (a GitLab project or group access token; on GitHub a separate account). A personal token cannot approve its own merge requests and blurs the audit trail.
+
+## Sandbox on Linux
+
+On hosts where AppArmor restricts unprivileged user namespaces (Ubuntu 24.04 and later by default), Claude Code's sandbox cannot start its seccomp helper, and every steward command fails. `firehose doctor` reports this. Two ways forward:
+
+- Lift the AppArmor restriction for `bwrap` on that host. This keeps the full sandbox.
+- Set `sandbox.allow_unix_sockets: true`. The file and network restrictions still apply, but sandboxed commands can connect to unix sockets on the host. Firehose hides common ones such as the Docker socket; add any others to `sandbox.deny_read`.
+
+The classifier, reviewer and approver are not affected.
