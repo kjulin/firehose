@@ -60,7 +60,7 @@ func (it *iteration) review() *end {
 	if err := it.work.put(fileReview, rev); err != nil {
 		return it.fail(err)
 	}
-	return it.checkpoint()
+	return nil
 }
 
 // sinceLastReview writes, for a review after a steward fix, what changed

@@ -35,8 +35,7 @@ func (it *iteration) close(e *end) (Outcome, error) {
 	if err == nil && it.work != nil {
 		switch out.Result {
 		case Superseded:
-			// Keep what the run learned for this commit: the agent cost counts
-			// towards the budget, and the comment must not stay "In progress".
+			// Keep what the run learned for this commit.
 			if serr := it.record(out); serr != nil {
 				it.Events.Verbosef("firehose", "could not record the superseded state: %v", serr)
 			}
@@ -77,19 +76,6 @@ func (it *iteration) close(e *end) (Outcome, error) {
 	}
 	it.Events.Result(msg, map[string]any{"result": out.Result, "observe": out.Observe, "sha": out.SHA, "new_sha": out.NewSHA})
 	return out, nil
-}
-
-// checkpoint stores the work directory on the merge request in the middle of
-// an iteration, so that a run that dies later does not lose what was paid for.
-func (it *iteration) checkpoint() *end {
-	st, err := it.state()
-	if err == nil {
-		err = it.save(st)
-	}
-	if err != nil {
-		return it.fail(err)
-	}
-	return nil
 }
 
 // record stores the work directory on the merge request with the result.
@@ -138,7 +124,7 @@ func (it *iteration) state() (*State, error) {
 	if ok, err := it.work.get(fileClassify, &cl); err != nil {
 		return nil, err
 	} else if ok {
-		st.Tier, st.Rules, st.AgentPass, st.Policy = cl.Tier, cl.Rules, cl.AgentPass, cl.Policy
+		st.Tier, st.Rules, st.AgentPass = cl.Tier, cl.Rules, cl.AgentPass
 	}
 	if ok, err := it.work.get(fileReview, &rev); err != nil {
 		return nil, err

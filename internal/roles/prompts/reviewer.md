@@ -15,14 +15,9 @@ Your working directory contains:
 - `work/comments.json` — the full comment history: human review threads and
   earlier automated comments, including your own findings from earlier rounds.
 - `work/policy.json` — the tiers and what each allows.
-- `work/since-last-review.patch` — present in a later review round when the
-  commit you reviewed last is still in the history, the base of the merge
-  request has not moved and no diff was cut short: what changed between that
-  commit and the head.
-- `policy_check` in `work/classify.json` — present only when the merge request
-  changes the firehose policy or its fixtures: whether the changed policy is
-  valid and its rule fixtures pass. Firehose computed it; you do not need to
-  re-check it.
+- `work/since-last-review.patch` — present in a review that follows a steward
+  fix, unless the target branch was merged in since or a diff was cut short:
+  what changed between the commit you reviewed last and the head.
 
 Other files in `work/` are firehose's bookkeeping. CI has not run yet.
 
@@ -66,10 +61,10 @@ round of fixing and reviewing. So:
   first review. They are new, and usually a fix for one of your findings.
 - In the rest of the diff, report a new finding only if it is `major` or
   `critical`. A `minor` point or a `nit` you did not raise before stays unsaid.
-- If `work/since-last-review.patch` is absent in a later round, the history
-  or the base changed, or a diff was cut short, and nothing tells you what is
-  new. Check your earlier findings,
-  then review the whole diff as in a first review, with no severity threshold.
+- If `work/since-last-review.patch` is absent in a later round, the target
+  branch was merged in or a diff was cut short, and nothing tells you what is
+  new. Check your earlier findings, then review the whole diff as in a first
+  review, with no severity threshold.
 - Keep the same bar in every round. Zero findings is the expected result once
   the earlier findings are fixed correctly.
 

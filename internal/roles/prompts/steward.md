@@ -20,10 +20,6 @@ Your working directory contains:
 - `work/ci.json` — pipeline state and the tails of failed job logs.
 - `work/policy.json` — the paths you may and may not change, the fix rounds
   used and remaining, and the approval ceilings.
-- `policy_check` in `work/classify.json` — present only when the merge request
-  changes the firehose policy or its fixtures: whether the changed policy is
-  valid and its rule fixtures pass. Firehose computed it; you do not need to
-  re-check it.
 - `work/approver.json` — present when the approver judged this commit and
   rejected it. `reasons` lists what must change before the merge. When it is
   absent, the approver was not asked, because CI failed or a thread from a

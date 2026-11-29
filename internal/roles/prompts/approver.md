@@ -19,9 +19,6 @@ Your working directory contains:
 - `work/review.json` — the findings of this run's review.
 - `work/comments.json` — the full comment history: human review threads and
   earlier automated comments.
-- `policy_check` in `work/classify.json` — present only when the merge request
-  changes the firehose policy or its fixtures: whether the changed policy is
-  valid and its rule fixtures pass.
 - `work/ci.json` — pipeline state.
 - `work/policy.json` — the tiers, the approval ceilings and the steward's fix
   rounds used and allowed.

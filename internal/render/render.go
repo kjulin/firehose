@@ -32,10 +32,6 @@ type Status struct {
 	AgentTier   string   // tier the classifier agent raised to, with its reasons
 	AgentReason []string // empty when the agent pass changed nothing
 
-	PolicySummary  string // empty unless the merge request changes the policy
-	PolicyFailed   bool   // the check did not pass; it may have no failure list
-	PolicyFailures []string
-
 	Reviewed      bool
 	ReviewCount   string   // e.g. "3 findings (1 major, 2 minor)"
 	ReviewSummary string   // the reviewer's own summary
@@ -89,15 +85,6 @@ func StatusComment(s Status) string {
 	if len(facts) > 0 {
 		b.WriteString(strings.Join(facts, " · ") + "\n\n")
 	}
-	// A failing policy check blocks approval, so it is not folded away.
-	failed := s.PolicyFailed || len(s.PolicyFailures) > 0
-	if failed {
-		fmt.Fprintf(&b, "**Policy change:** %s\n\n", oneLine(s.PolicySummary))
-		if len(s.PolicyFailures) > 0 {
-			b.WriteString(bullets(s.PolicyFailures) + "\n\n")
-		}
-	}
-
 	if s.Tier != "" {
 		var body strings.Builder
 		for _, r := range s.Rules {
@@ -109,9 +96,6 @@ func StatusComment(s Status) string {
 		}
 		if len(s.AgentReason) > 0 {
 			fmt.Fprintf(&body, "- agent pass → %s: %s\n", s.AgentTier, oneLine(strings.Join(s.AgentReason, "; ")))
-		}
-		if s.PolicySummary != "" && !failed {
-			fmt.Fprintf(&body, "\nPolicy change: %s\n", oneLine(s.PolicySummary))
 		}
 		fold(&b, "Why tier "+s.Tier, body.String())
 	}

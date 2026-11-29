@@ -136,13 +136,14 @@ func TestCheckOtherStates(t *testing.T) {
 		e.forge.Change.TargetBranch = "release"
 		e.wantDue("the merge request changed since the last run")
 	})
-	t.Run("unfinished run", func(t *testing.T) {
+	t.Run("failed run", func(t *testing.T) {
+		// A run that fails leaves no record, so the commit is due again.
 		e := newEnv(t, nil)
 		e.forge.Err["Approve"] = context.DeadlineExceeded
 		if _, err := e.run(); err == nil {
 			t.Fatal("expected an error")
 		}
-		e.wantDue("did not finish")
+		e.wantDue("no run on " + short(e.head) + " yet")
 	})
 	t.Run("observed, now live", func(t *testing.T) {
 		e := newEnv(t, nil)

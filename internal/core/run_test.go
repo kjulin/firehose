@@ -1500,17 +1500,16 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, tc.edit)
 			out := e.mustRun(Escalated)
-			pc := e.state().Policy
-			if pc == nil || pc.OK != tc.ok || !strings.Contains(pc.Summary, tc.summary) {
-				t.Fatalf("policy check %+v", pc)
+			// The check is a condition of the gate in front of the approval.
+			lines := strings.Join(e.log.Lines(), "\n")
+			if !strings.Contains(lines, "gate: policy change: ") || !strings.Contains(lines, tc.summary) {
+				t.Fatalf("policy check not reported:\n%s", lines)
 			}
-			if tc.failure != "" && (len(pc.Failures) != 1 || !strings.Contains(pc.Failures[0], tc.failure)) {
-				t.Fatalf("failures %q", pc.Failures)
+			if tc.failure != "" && !strings.Contains(lines, tc.failure) {
+				t.Fatalf("failure %q not reported:\n%s", tc.failure, lines)
 			}
-			for _, f := range pc.Failures {
-				if n := len([]rune(f)); n > maxFailureLen+1 {
-					t.Fatalf("failure of %d runes", n)
-				}
+			if strings.Contains(lines, strings.Repeat("x", maxFailureLen+2)) {
+				t.Fatal("a failure was not cut short")
 			}
 			if blocked := strings.Contains(out.Reason, "does not pass its own checks"); blocked == tc.ok {
 				t.Fatalf("ok=%v but reason %q", tc.ok, out.Reason)
@@ -1524,8 +1523,8 @@ func TestPolicyChangeIsChecked(t *testing.T) {
 	// A change that leaves the policy alone is not checked.
 	e := newEnv(t, nil)
 	e.mustRun(Merged)
-	if e.state().Policy != nil {
-		t.Fatalf("unexpected policy check: %+v", e.state().Policy)
+	if lines := strings.Join(e.log.Lines(), "\n"); strings.Contains(lines, "policy change") {
+		t.Fatalf("unexpected policy check:\n%s", lines)
 	}
 }
 
@@ -1549,9 +1548,8 @@ func TestFixturesWithoutPolicyAtHead(t *testing.T) {
 	e.deps.LocalPolicy, e.deps.LocalPolicyPath = []byte(testPolicy), "policy.yml"
 	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "stuck", "commit_message": ""}})
 	e.mustRun(Escalated)
-	pc := e.state().Policy
-	if pc == nil || pc.OK || !strings.Contains(pc.Summary, "rule fixtures fail against the policy in force") {
-		t.Fatalf("policy check %+v", pc)
+	if lines := strings.Join(e.log.Lines(), "\n"); !strings.Contains(lines, "rule fixtures fail against the policy in force") {
+		t.Fatalf("policy check not reported:\n%s", lines)
 	}
 }
 

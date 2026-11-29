@@ -110,6 +110,8 @@ func Check(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool
 	case st == nil:
 		d.Due, d.Why = true, "no run on "+short(cr.HeadSHA)+" yet"
 	case st.Result == "":
+		// Only a version that posted its progress leaves such a record. A
+		// run that fails now leaves none, and is due as "no run yet".
 		d.Due, d.Why = true, "the last run on "+short(cr.HeadSHA)+" did not finish"
 	case st.Observe && !observe:
 		d.Due, d.Why = true, "the last run only observed"
@@ -118,8 +120,8 @@ func Check(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool
 		// run saw. Run starts over when the commit is the head again.
 		d.Due, d.Why = true, short(cr.HeadSHA)+" is the head again"
 	case (st.Result == Approved || st.Result == Merged) && !st.Observe:
-		// Run does nothing more for such a commit and records nothing, so a
-		// change here would stay due on every poll.
+		// Firehose is done with such a commit. Run would run again in full
+		// if asked; that it is not asked is decided here.
 		d.Why = "already " + strings.ToLower(string(st.Result)) + " for this commit"
 	case st.Input == "":
 		// Recorded by a version that did not keep what it saw. Running again

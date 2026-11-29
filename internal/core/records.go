@@ -100,17 +100,14 @@ func forgeComments(recs []commentRec) []forge.Comment {
 
 // classifyRec is the tier and how it came about.
 type classifyRec struct {
-	Tier      string       `json:"tier"`
-	Tiers     []string     `json:"tiers_lowest_to_highest"`
-	Rules     []RuleHit    `json:"fired_rules"`
-	AgentPass *AgentPass   `json:"agent_pass,omitempty"`
-	Policy    *PolicyCheck `json:"policy_check,omitempty"` // only when the merge request changes the policy or its fixtures
+	Tier      string     `json:"tier"`
+	Rules     []RuleHit  `json:"fired_rules"`
+	AgentPass *AgentPass `json:"agent_pass,omitempty"`
 }
 
 // policyRec is what the policy and the operator allow on this merge request.
 // Firehose enforces all of it; the file tells the agents what to expect.
 type policyRec struct {
-	Tier               string   `json:"tier"`
 	Tiers              []string `json:"tiers_lowest_to_highest"`
 	ApproveCeiling     string   `json:"highest_tier_firehose_may_approve"` // empty: none
 	MergeCeiling       string   `json:"highest_tier_firehose_may_merge"`   // empty: none
