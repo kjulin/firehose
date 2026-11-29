@@ -7,7 +7,7 @@ description: Take a repository from nothing to a working firehose setup, step by
 
 Walk the user through the steps below in order, in the repository they want firehose on. Each step ends with something the user can see. Say which step you are on, and do not skip ahead.
 
-The first four steps need nothing new from the user: no bot account, no new token, no change to the default branch. Keep it that way. Steps 5 and 6 are where real decisions and credentials come in.
+The first four steps need nothing new from the user: no bot account, no new token, no change to the default branch. Keep it that way. Step 5 is a choice between running firehose for yourself and running it for a team; only the second needs new accounts and credentials.
 
 Rules for the whole flow:
 
@@ -63,33 +63,73 @@ If it fails with `no forge token`: firehose uses, in order, the token variable, 
 
 If the user wants a realistic result as well, run the same command on another open merge request.
 
-## 5. Choose how firehose will run
+## 5. Choose: for yourself, or for a team
 
-Firehose performs one iteration per `firehose run`. Something has to start it for each new commit. Explain the options and let the user choose:
+Only go on when the dry run has worked and the user has seen its result. Then ask which of the two they want. They are different in who firehose acts as, not only in how it is started.
 
-| Runner | How it works | Good for |
+| | For yourself | For a team |
 |---|---|---|
-| Manual | Someone runs `firehose run <URL>` | Trying it on a few merge requests |
-| Watcher | `firehose watch` on a machine polls for merge requests and runs iterations | One always-on machine, no CI changes |
-| CI job | A GitHub Actions workflow or GitLab CI job runs firehose on merge request events | Teams that want it in the forge |
+| Runs as | The user's own login | An account of firehose's own |
+| Runs where | A watcher on the user's machine | In the repository: a GitHub Actions workflow, or a watcher on a server |
+| The user's own merge requests | Reviewed, fixes pushed, never approved | Reviewed, fixed, approved and merged within the policy |
+| Other people's | Reviewed, and approved only if the user lets it | The same as everyone's |
+| Needs from others | Nothing | A bot account, secrets, and the team's agreement |
 
-Run `firehose --help` to see what this version has. If `watch` is not listed, only manual runs are available yet; say so plainly rather than describing a setup that does not exist.
+Many start with the first and move to the second. Say so.
 
-## 6. Set up the runner
+Run `firehose --help` first. If `watch` is not listed, this firehose is too old for either path: upgrade it (`curl -fsSL https://raw.githubusercontent.com/kjulin/firehose/main/install.sh | sh`) before going on. If it is still not listed after that, no release has it yet: say so plainly rather than describing a setup that does not exist. Building from source (`go install github.com/kjulin/firehose/cmd/firehose@latest`) is then enough for the personal path; a workflow needs a release to install.
 
-Common to every runner, and the user's to do or approve:
+Both paths need the policy on the target branch, so the policy merge request from step 3 has to be merged first. That is the user's to do or to ask for. Until then, `firehose run --policy .firehose.yml <URL>` works on one merge request at a time.
 
-1. **Merge the policy merge request.** Until then every run needs `--policy`.
-2. **Decide the identity.** A personal login is fine while firehose only observes. For real approvals it needs its own: on GitLab a project or group access token with the `api` scope and at least Developer role; on GitHub a separate account with a fine-grained token (pull requests, contents and issues read and write; checks, commit statuses and actions read).
-3. **Stay in observe mode first.** It is the default: firehose posts its classification, review and verdicts, but never pushes, approves or merges. Switch to `observe: false` in the operator config only when the user has seen enough runs to trust it.
-4. **Opt merge requests in**, if the policy uses a label: add it to the ones firehose should handle.
+## 6a. For yourself
 
-Then, for a manual runner: the command is `firehose run <URL>`, run again after each push. Exit code 10 means another iteration is due, because the steward pushed a fix or the head commit changed during the run; 20 means it escalated to a human.
+1. Start the watcher, in a terminal the user keeps open or as a service:
 
-For a watcher: on the machine that will run it, as an account of its own, set `forge.token_command` (or the token variable) to the bot's token, then start `firehose watch <repository URL>`. It polls once a minute and runs an iteration on every merge request that is due. Keep it running with whatever the machine uses for services, for example a systemd unit; `firehose watch --once` suits a cron job. `firehose watch --help` has the details for this version.
+   ```
+   firehose watch <web address of the repository>
+   ```
 
-For a CI job, follow the project README for this version.
+   It polls once a minute and runs an iteration on every open merge request that the policy enables and that is due.
+2. It starts in **observe mode**: it posts its classification, review and verdicts, and pushes, approves and merges nothing. Leave it there until the user has seen enough runs.
+3. Tell the user what to expect, because it acts under their name:
+   - Findings on other people's merge requests appear as comments by the user. If the policy opts merge requests in by label, only labelled ones are touched; say which label.
+   - With `observe: false` in `~/.config/firehose/config.yml`, the steward pushes fixes, to other people's branches as well. `firehose:no-steward` as a label on a merge request switches that off for it.
+   - The user's own merge requests are never approved by firehose: a forge does not let an author approve their own. They end with "would approve; a person has to".
+   - Approvals of other people's merge requests would be the user's approvals. To approve nothing, set `limits.max_approve_tier: none` in the operator config.
+4. Show how to stop it (Ctrl-C) and where the log of each run is (printed at its start).
+
+## 6b. For a team
+
+The user needs the team's agreement for this, and three things only they can provide. Do not create accounts or tokens for them, and never ask them to paste a token to you.
+
+1. **An identity for firehose.** On GitLab a project or group access token with the `api` scope and at least the Developer role. On GitHub a separate account that is a collaborator with write access, and a token for it: a classic token with the `repo` scope, or a fine-grained one with pull requests, contents, issues and commit statuses read and write, and checks and actions read.
+2. **A credential for Claude Code**: an Anthropic API key, which can carry a spending limit and is not tied to a person, or a subscription token from `claude setup-token`, which counts against that person's limits.
+3. **A place to run.**
+
+**On GitHub: a workflow.** Read https://github.com/kjulin/firehose/blob/main/docs/github-actions.md and the workflow it links to, and write `.github/workflows/firehose.yml` for this repository from it. Keep these properties, and explain each to the user:
+
+- The trigger is `pull_request_target`, never `pull_request`: the job holds both secrets, and the workflow must come from the default branch, not from the pull request.
+- The job installs a released firehose with `install.sh` and a fixed `FIREHOSE_VERSION`, which is a release tag: `v` plus the version `firehose --version` shows here (`0.1.0` gives `v0.1.0`). A `dev` build has no release to pin, so ask the user for a tag. and Claude Code at a fixed version. It never checks out or builds the pull request's code.
+- It runs `firehose run` on the pull request's address with `--config` pointing at a file the job writes, as the reference workflow does (a missing file is an error). Write `observe: true` in that file at first; the team changes it to `observe: false` when it wants firehose to act.
+- Exit codes 10 and 20 count as success. The workflow has exactly one job. Runs are never cancelled.
+- Actions are pinned to a commit.
+- Copy these from the reference workflow unchanged: the `on:` block with the `opened`, `synchronize` and `labeled` types and its `if:` filter (label opt-in needs `labeled`; fork pull requests are skipped), `permissions: contents: read`, a concurrency group per pull request, the install of `bubblewrap` and `socat` and the AppArmor sysctl the steward's sandbox needs, and the unsetting of empty credential variables before `firehose run`.
+
+Open a merge request with the workflow. It is a change to CI, so firehose itself will give it the top tier, and a person merges it. The secrets are `FIREHOSE_GITHUB_TOKEN` and `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`; the user adds them in the repository's settings, or with `gh secret set <NAME>` in their own terminal.
+
+**On GitLab, or without Actions: a watcher on a server.** On a machine the team trusts, under an account of its own: install firehose and Claude Code, set `forge.token_command` in the operator config to a command that prints the bot's token, and run `firehose watch <web address of the repository>` as a service. https://github.com/kjulin/firehose/blob/main/docs/watcher.md has the details.
+
+Either way:
+
+- **Do not run a watcher and a workflow on the same repository.** They would start iterations on the same merge request at the same time.
+- **Start in observe mode** and switch to `observe: false` when the team has seen enough runs.
+- **Raise the ceilings one tier at a time.** What firehose may approve and merge is `agents.approver` in `.firehose.yml`; changing it is a policy change, which a person merges.
+
+## After either path
+
+- If the policy opts merge requests in by label, add the label to one and watch the first run with the user.
+- Exit codes of `firehose run`, for scripts: 0 approved, merged or skipped; 10 another iteration is due; 20 escalated to a person; 1 an error.
 
 ## Finish
 
-Tell the user what exists now (policy, fixtures, the merge request, the dry-run result and where its logs are) and what is left for them, in order. Point them to the `firehose-policy` skill for tuning the rules later.
+Tell the user what exists now (policy, fixtures, the merge request, the dry-run result and where its logs are, and what was set up in step 6) and what is left for them, in order. Point them to the `firehose-policy` skill for tuning the rules later, and to https://github.com/kjulin/firehose/tree/main/docs for the reference.
