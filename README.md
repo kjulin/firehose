@@ -100,6 +100,35 @@ To see what firehose would do without anyone else noticing, add `--dry-run`: not
 
 Firehose starts in **observe mode**: it posts its classification, review and verdicts, but never pushes, approves or merges. Switch that off in the operator config once you trust it.
 
+## Run it for yourself
+
+Start a watcher on your own machine, with the login you already have:
+
+```
+firehose watch https://github.com/owner/repo
+```
+
+It handles every open merge request the repository's policy enables, as you.
+
+- **Your own merge requests** are reviewed, and the steward pushes fixes. They are not approved: a forge does not let an author approve their own merge request, so each ends with firehose saying it would approve and a person has to.
+- **Other people's** are reviewed too, and approved or merged if the policy and your limits allow it. Those are then your approvals. To review only, leave firehose in observe mode, which is the default. To let the steward work but approve nothing, set `limits.max_approve_tier: none` in the operator config: a name that is not one of the policy's tiers allows nothing.
+
+Nothing needs to be installed in the repository, and nobody else has to do anything. What it needs today, and what is planned:
+
+- The policy must be on the target branch. A watcher cannot use a local policy file yet ([#35](https://github.com/kjulin/firehose/issues/35)); `firehose run --policy` can, for one merge request at a time.
+- The steward also pushes fixes to other people's merge requests. Until that can be limited to your own ([#36](https://github.com/kjulin/firehose/issues/36)), switch it off per merge request with the `firehose:no-steward` label, or stay in observe mode.
+
+Details are in [Watching repositories](#watching-repositories).
+
+## Run it for a team
+
+Give firehose an identity of its own and let it run where everyone's merge requests are:
+
+- **On GitHub:** a workflow in the repository runs an iteration when a pull request is opened, when commits are pushed to it, and when the opt-in label is added. See [Running from GitHub Actions](#running-from-github-actions).
+- **On GitLab, or without Actions:** a watcher on a server, started with the bot's token. See [Watching repositories](#watching-repositories).
+
+With its own account firehose can approve and merge within the ceilings of the policy, for every author, and what it did is visible as the bot's work, not as a colleague's. Start in observe mode, and raise the ceilings one tier at a time.
+
 ## Watching repositories
 
 `firehose run` performs one iteration. To have every merge request handled without starting runs by hand, leave a watcher running on one machine:
