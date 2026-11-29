@@ -228,7 +228,7 @@ func TestNewRunChanged(t *testing.T) {
 	if fi, err := os.Stat(w.Root); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("Root mode = %v, %v", fi.Mode(), err)
 	}
-	if w.Worktree != filepath.Join(w.Root, "repo") || w.Context != filepath.Join(w.Root, "context") {
+	if w.Worktree != filepath.Join(w.Root, "repo") || w.Work != filepath.Join(w.Root, "work") {
 		t.Errorf("layout: %+v", w)
 	}
 	if got, _ := w.git().text(ctx, "rev-parse", "HEAD"); got != head {
@@ -237,7 +237,7 @@ func TestNewRunChanged(t *testing.T) {
 	if branch, _ := w.git().text(ctx, "rev-parse", "--abbrev-ref", "HEAD"); branch != "HEAD" {
 		t.Errorf("worktree is not detached: %q", branch)
 	}
-	if entries, _ := os.ReadDir(w.Context); len(entries) != 0 {
+	if entries, _ := os.ReadDir(w.Work); len(entries) != 0 {
 		t.Errorf("context not empty: %v", entries)
 	}
 	if changed, err := w.Changed(ctx); err != nil || len(changed) != 0 {
@@ -290,23 +290,38 @@ func TestWorktreeGitFileNotTrusted(t *testing.T) {
 	}
 }
 
-func TestWriteContext(t *testing.T) {
+func TestWriteWork(t *testing.T) {
 	f := newFixture(t)
 	w := f.run(f.open(), "main")
-	if err := w.WriteContext("ci/logs/job.txt", []byte("log")); err != nil {
+	if err := w.WriteWork("ci/logs/job.txt", []byte("log")); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(w.Context, "ci", "logs", "job.txt")); string(data) != "log" {
+	if data, _ := os.ReadFile(filepath.Join(w.Work, "ci", "logs", "job.txt")); string(data) != "log" {
 		t.Errorf("content = %q", data)
 	}
-	os.Symlink(w.Root, filepath.Join(w.Context, "out"))
-	for _, name := range []string{"", "../x", "a/../../x", "a/../b", "/etc/x", filepath.Join(w.Context, "x"), "out/x"} {
-		if err := w.WriteContext(name, []byte("x")); err == nil {
-			t.Errorf("WriteContext(%q) succeeded", name)
+	os.Symlink(w.Root, filepath.Join(w.Work, "out"))
+	for _, name := range []string{"", "../x", "a/../../x", "a/../b", "/etc/x", filepath.Join(w.Work, "x"), "out/x"} {
+		if err := w.WriteWork(name, []byte("x")); err == nil {
+			t.Errorf("WriteWork(%q) succeeded", name)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "x")); err == nil {
 		t.Error("write escaped the context directory")
+	}
+
+	// A work directory swapped for a symlink is never written through.
+	elsewhere := t.TempDir()
+	if err := os.RemoveAll(w.Work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, w.Work); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteWork("spend.json", []byte("x")); err == nil {
+		t.Error("WriteWork through a symlinked work directory succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "spend.json")); err == nil {
+		t.Error("write followed the symlinked work directory")
 	}
 }
 

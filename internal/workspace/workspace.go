@@ -276,7 +276,7 @@ func (r *Repo) CountTrailer(ctx context.Context, base, head, key string) (int, e
 }
 
 // NewRun creates Root (a fresh private directory, mode 0700), a detached
-// worktree of sha at Root/repo and an empty directory Root/context.
+// worktree of sha at Root/repo and an empty directory Root/work.
 //
 // The checkout writes attacker-controlled files but runs nothing: hooks are
 // disabled, submodules are not recursed into, and smudge filters named in
@@ -293,8 +293,8 @@ func (r *Repo) NewRun(ctx context.Context, sha string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &Run{Root: root, Worktree: filepath.Join(root, "repo"), Context: filepath.Join(root, "context"), repo: r}
-	if err = os.Mkdir(w.Context, 0o700); err == nil {
+	w := &Run{Root: root, Worktree: filepath.Join(root, "repo"), Work: filepath.Join(root, "work"), repo: r}
+	if err = os.Mkdir(w.Work, 0o700); err == nil {
 		_, err = r.git().run(ctx, "worktree", "add", "--quiet", "--detach", w.Worktree, sha)
 	}
 	if err == nil {

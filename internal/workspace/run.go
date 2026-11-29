@@ -28,7 +28,7 @@ var (
 type Run struct {
 	Root     string // private directory, mode 0700
 	Worktree string // Root/repo, detached checkout
-	Context  string // Root/context
+	Work     string // Root/work: the files the stages of an iteration write and read
 
 	repo   *Repo
 	gitDir string // per-worktree git dir inside the mirror
@@ -41,14 +41,21 @@ func (w *Run) git() gitCmd {
 	return gitCmd{dir: w.Worktree, env: []string{"GIT_DIR=" + w.gitDir, "GIT_WORK_TREE=" + w.Worktree}}
 }
 
-// WriteContext writes data to the file name inside Context, creating parent
+// WriteWork writes data to the file name inside Work, creating parent
 // directories. name may contain subdirectories but must be relative and free
-// of ".." elements; symlinks leading out of Context are not followed.
-func (w *Run) WriteContext(name string, data []byte) error {
+// of ".." elements; symlinks leading out of Work are not followed.
+func (w *Run) WriteWork(name string, data []byte) error {
 	if !filepath.IsLocal(name) || slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "..") {
-		return fmt.Errorf("workspace: context name %q escapes the context directory", name)
+		return fmt.Errorf("workspace: work file name %q escapes the work directory", name)
 	}
-	root, err := os.OpenRoot(w.Context)
+	// An agent that can write Root could swap Work for a symlink; never
+	// write through one.
+	if fi, err := os.Lstat(w.Work); err != nil {
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("workspace: %s is not a directory; refusing to write to it", w.Work)
+	}
+	root, err := os.OpenRoot(w.Work)
 	if err != nil {
 		return err
 	}
@@ -70,16 +77,6 @@ func (w *Run) Reset(ctx context.Context) error {
 	}
 	_, err := w.git().run(ctx, "clean", "-ffdxq")
 	return err
-}
-
-// ResetContext empties the context directory. If an agent replaced it with
-// something else (a symlink, a file), that is removed and a fresh directory
-// is created.
-func (w *Run) ResetContext() error {
-	if err := os.RemoveAll(w.Context); err != nil {
-		return err
-	}
-	return os.Mkdir(w.Context, 0o700)
 }
 
 // Changed lists the paths changed in the worktree relative to HEAD: modified,

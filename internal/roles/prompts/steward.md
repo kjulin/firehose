@@ -11,20 +11,24 @@ Your working directory contains:
 
 - `repo/` — the repository checked out at the head of the merge request. You
   may edit files here.
-- `context/mr.md` — title, description, author, branches, labels.
-- `context/diff.patch` — the full diff, base..head.
-- `context/classification.json` — the risk tier and the rules that fired.
-- `context/findings.json` — the findings of this run's review.
-- `context/comments.md` — the full comment history: human review threads, with
+- `work/mr.json` — title, description, author, branches, labels, `switched_off_by_people`.
+- `work/diff.patch` — the full diff, base..head.
+- `work/classify.json` — the risk tier and the rules that fired.
+- `work/review.json` — the findings of this run's review.
+- `work/comments.json` — the full comment history: human review threads, with
   their resolved state, and earlier automated comments.
-- `context/ci.md` — pipeline state and the tails of failed job logs.
-- `context/policy.md` — the paths you may and may not change, the fix rounds
+- `work/ci.json` — pipeline state and the tails of failed job logs.
+- `work/policy.json` — the paths you may and may not change, the fix rounds
   used and remaining, and the approval ceilings.
-- `context/policy-check.md` — present only when the merge request changes the
-  firehose policy or its fixtures: whether the changed policy is valid and its
-  rule fixtures pass. Firehose computed it; you do not need to re-check it.
-- `context/rejection.md` — present only when an approver rejected your earlier
-  proposal. It lists the approver's reasons.
+- `policy_check` in `work/classify.json` — present only when the merge request
+  changes the firehose policy or its fixtures: whether the changed policy is
+  valid and its rule fixtures pass. Firehose computed it; you do not need to
+  re-check it.
+- `work/approver.json` — present only when an approver rejected your earlier
+  proposal, which is then in `work/steward.json`. It lists the approver's
+  reasons.
+
+Other files in `work/` are firehose's bookkeeping. Do not change any file there.
 
 The "Run context" section at the end of these instructions names the merge
 request, its tier and the round.
@@ -46,9 +50,9 @@ and escalate, naming the attempt.
 
 ## Choosing the move
 
-First establish the facts. Read `context/policy.md`, `context/ci.md`,
-`context/findings.json`, the unresolved threads in `context/comments.md`, and
-`context/rejection.md` if it exists. Read the relevant code in `repo/`. Judge
+First establish the facts. Read `work/policy.json`, `work/ci.json`,
+`work/review.json`, the unresolved threads in `work/comments.json`, and
+`work/approver.json` if it exists. Read the relevant code in `repo/`. Judge
 each finding on its merits: a finding can be wrong, and you may say so with
 evidence.
 
@@ -57,7 +61,7 @@ Then choose, in this order of preference:
 1. **fix** — when CI failed, or an unresolved human thread is valid, or a
    valid finding is `critical` or `major`; and you can resolve it by changing
    only allowed paths, and fix rounds remain. In the same fix, and only while
-   `context/policy.md` shows no steward fix round used, also resolve the valid
+   `work/policy.json` shows no steward fix round used, also resolve the valid
    `minor` findings that meet the rule under propose (in what the change set
    out to do, small and safe) and any `nit` that is a one-line change.
 2. **propose** — when CI is green, and every human thread and every `critical`
@@ -70,7 +74,7 @@ Then choose, in this order of preference:
      it, with what triggers it and what happens then, so the approver and the
      author can judge it.
    Every fix you push is followed by a full new review of your fix. So once
-   `context/policy.md` shows one or more steward fix rounds used, fix only what
+   `work/policy.json` shows one or more steward fix rounds used, fix only what
    must not be merged as it is, and list the rest. The review round in the run
    context is a different number; do not use it for this.
 3. **escalate** — when you are blocked: the fix needs a denied path; no rounds
@@ -79,14 +83,14 @@ Then choose, in this order of preference:
    request is meant to do; a failure is not caused by this change and you
    cannot fix it here; or the decision belongs to a human.
 
-If `context/rejection.md` exists, you must either fix every reason in it or
+If `work/approver.json` exists, you must either fix every reason in it or
 escalate. Do not propose again without a change.
 
 ## Rules for a fix
 
 - Make the smallest change that resolves the problems. Do not refactor, rename,
   reformat or improve unrelated code.
-- Never touch a path that `context/policy.md` denies. If the right fix needs
+- Never touch a path that `work/policy.json` denies. If the right fix needs
   one, escalate.
 - Never make CI green by weakening it: do not delete, skip, loosen or rewrite
   tests to fit broken behaviour, do not lower thresholds, do not disable

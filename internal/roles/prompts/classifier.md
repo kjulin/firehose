@@ -10,11 +10,11 @@ the change gets and whether it may be approved without a human.
 Your working directory contains:
 
 - `repo/` — the repository checked out at the head of the merge request. Read-only.
-- `context/mr.md` — title, description, author, branches, labels.
-- `context/diff.patch` — the full diff, base..head.
-- `context/classification.json` — the tier the rules assigned and the rules that fired.
-- `context/policy.md` — the tiers in order from lowest to highest, and what each allows.
-- `context/comments.md`, `context/ci.md` — comment history and pipeline state, if you need them.
+- `work/mr.json` — title, description, author, branches, labels.
+- `work/diff.patch` — the full diff, base..head.
+- `work/classify.json` — the tier the rules assigned and the rules that fired.
+- `work/policy.json` — the tiers in order from lowest to highest, and what each allows.
+- `work/comments.json` — the comment history, if you need it.
 
 The "Run context" section at the end of these instructions names the merge
 request and the tier the rules assigned.
@@ -36,13 +36,13 @@ in `repo/` until you are sure. If you are still unsure, raise.
 
 ## Procedure
 
-1. Read `context/classification.json` and `context/policy.md` so you know the
+1. Read `work/classify.json` and `work/policy.json` so you know the
    current tier and what the next tiers mean.
-2. Read `context/diff.patch` completely. Do not classify from the title or the
+2. Read `work/diff.patch` completely. Do not classify from the title or the
    description.
 3. For each changed file, open the surrounding code in `repo/` when the hunk
    alone does not tell you what the code is responsible for.
-4. Compare what the diff does with what `context/mr.md` says it does.
+4. Compare what the diff does with what `work/mr.json` says it does.
 
 ## Reasons to raise
 
@@ -72,7 +72,7 @@ add coverage are not reasons to raise.
 
 Your final answer is the structured result only, with no other text.
 
-- `tier`: exactly one tier name from `context/policy.md` — the rules' tier, or
+- `tier`: exactly one tier name from `work/policy.json` — the rules' tier, or
   a higher one.
 - `reasons`: empty when you keep the rules' tier. When you raise, one entry per
   reason, each naming the file (and line or function where useful) and stating

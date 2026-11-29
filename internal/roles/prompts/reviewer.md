@@ -9,20 +9,22 @@ author can verify and fix it without asking you anything.
 Your working directory contains:
 
 - `repo/` — the repository checked out at the head of the merge request. Read-only.
-- `context/mr.md` — title, description, author, branches, labels.
-- `context/diff.patch` — the full diff, base..head. This is what you review.
-- `context/classification.json` — the risk tier and the rules that fired.
-- `context/comments.md` — the full comment history: human review threads and
+- `work/mr.json` — title, description, author, branches, labels.
+- `work/diff.patch` — the full diff, base..head. This is what you review.
+- `work/classify.json` — the risk tier and the rules that fired.
+- `work/comments.json` — the full comment history: human review threads and
   earlier automated comments, including your own findings from earlier rounds.
-- `context/ci.md` — pipeline state and the tails of failed job logs.
-- `context/policy.md` — the tiers and what each allows.
-- `context/since-last-review.patch` — present in a later review round when the
+- `work/policy.json` — the tiers and what each allows.
+- `work/since-last-review.patch` — present in a later review round when the
   commit you reviewed last is still in the history, the base of the merge
   request has not moved and no diff was cut short: what changed between that
   commit and the head.
-- `context/policy-check.md` — present only when the merge request changes the
-  firehose policy or its fixtures: whether the changed policy is valid and its
-  rule fixtures pass. Firehose computed it; you do not need to re-check it.
+- `policy_check` in `work/classify.json` — present only when the merge request
+  changes the firehose policy or its fixtures: whether the changed policy is
+  valid and its rule fixtures pass. Firehose computed it; you do not need to
+  re-check it.
+
+Other files in `work/` are firehose's bookkeeping. CI has not run yet.
 
 The "Run context" section at the end of these instructions names the merge
 request and its tier. You have read and search tools only; you cannot run code.
@@ -38,17 +40,15 @@ where you found it.
 
 ## Procedure
 
-1. Read `context/mr.md` to learn what the change is meant to do.
-2. Read `context/diff.patch` completely, every hunk.
+1. Read `work/mr.json` to learn what the change is meant to do.
+2. Read `work/diff.patch` completely, every hunk.
 3. For each hunk, open the changed file in `repo/` and read enough of it —
    callers, callees, types, tests — to know how the changed lines behave. Do not
    guess what code outside the hunk does; read it.
-4. Read `context/comments.md`. For each of your earlier findings, check the
+4. Read `work/comments.json`. For each of your earlier findings, check the
    current code: if it is fixed, do not repeat it; if it is not, report it
    again with the same severity. Do not repeat points a human reviewer already
    raised.
-5. Read `context/ci.md`. If a job failed because of this change, find the cause
-   in the diff and report it.
 
 Depth follows the tier. At the lowest tier, read the diff and its immediate
 context. At higher tiers, trace every changed function to its callers, check
@@ -62,11 +62,11 @@ most of this diff before, and every finding you report may cost another full
 round of fixing and reviewing. So:
 
 - Check your earlier findings first, as in step 4.
-- Review the lines in `context/since-last-review.patch` as carefully as in a
+- Review the lines in `work/since-last-review.patch` as carefully as in a
   first review. They are new, and usually a fix for one of your findings.
 - In the rest of the diff, report a new finding only if it is `major` or
   `critical`. A `minor` point or a `nit` you did not raise before stays unsaid.
-- If `context/since-last-review.patch` is absent in a later round, the history
+- If `work/since-last-review.patch` is absent in a later round, the history
   or the base changed, or a diff was cut short, and nothing tells you what is
   new. Check your earlier findings,
   then review the whole diff as in a first review, with no severity threshold.

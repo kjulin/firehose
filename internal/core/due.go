@@ -57,10 +57,13 @@ func inputWith(cr forge.ChangeRequest, comments []forge.Comment, self, conflicts
 	field(labels...)
 	field(fmt.Sprint(cr.Draft), conflicts)
 	for _, c := range comments {
-		if c.System || c.Author == self {
+		// Without firehose's markers, and without comments that are nothing
+		// else: that is how a run sees the comments (see newCommentRecs).
+		body := stripMarkers(c.Body)
+		if c.System || c.Author == self || body == "" {
 			continue
 		}
-		field(c.ID, c.Author, c.Body, fmt.Sprint(c.Resolved))
+		field(c.ID, c.Author, body, fmt.Sprint(c.Resolved))
 	}
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }

@@ -118,7 +118,7 @@ budget: { per_call_usd: 5, per_mr_usd: 25 }
 escalation: { mention: [author] }      # author, reviewers, or a username
 ```
 
-`prompt` is a path to a file that replaces the built-in prompt for that role. It is read from the target branch, or relative to the file given with `--policy`.
+`prompt` is a path to a file that replaces the built-in prompt for that role. It is read from the target branch, or relative to the file given with `--policy`. The agent's inputs are the files in `work/` (`work/mr.json`, `work/review.json` and so on); a prompt that still refers to the old `context/` directory stops the run with an error.
 
 ### Facts for `when` and `enabled_when`
 

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -216,7 +217,7 @@ func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
 		Output: map[string]any{"summary": "fine", "findings": []any{}},
 		Do: func(task runner.Task) error {
 			prompts = append(prompts, task.Prompt)
-			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "since-last-review.patch"))
+			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "since-last-review.patch"))
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
@@ -239,7 +240,7 @@ func TestLaterReviewRoundGetsTheDiffSinceTheLastReview(t *testing.T) {
 	if !strings.Contains(prompts[0], "- Review round: 1\n") || since[0] != "" {
 		t.Errorf("first review: since-last-review = %q, prompt tail:\n%s", since[0], prompts[0][len(prompts[0])-400:])
 	}
-	if !strings.Contains(prompts[1], "- Review round: 2\n") || !strings.Contains(prompts[1], "context/since-last-review.patch") {
+	if !strings.Contains(prompts[1], "- Review round: 2\n") || !strings.Contains(prompts[1], "work/since-last-review.patch") {
 		t.Errorf("second review: prompt tail:\n%s", prompts[1][len(prompts[1])-400:])
 	}
 	// Only the steward's change, not the whole merge request.
@@ -255,7 +256,7 @@ func lookingReviewer(e *env, n int) (prompts, since *[]string) {
 	look := fakerunner.Response{
 		Output: map[string]any{"summary": "fine", "findings": []any{}},
 		Do: func(task runner.Task) error {
-			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "since-last-review.patch"))
+			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "since-last-review.patch"))
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
@@ -421,14 +422,20 @@ func TestReviewRoundAfterATruncatedReviewHasNoDiffSinceTheLastReview(t *testing.
 func TestApproverGetsTheStewardsProposal(t *testing.T) {
 	e := newEnv(t, nil)
 	var proposal string
-	var leaked bool
+	var rejection bool
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
 		Output: map[string]any{"verdict": "reject", "reasons": []string{"no"}, "fixable": true},
 		Do: func(task runner.Task) error {
-			b, err := os.ReadFile(filepath.Join(task.Dir, "context", "proposal.md"))
-			proposal = string(b)
-			if err == nil && !strings.Contains(task.Prompt, "context/proposal.md") {
-				err = errors.New("proposal.md is not in the run context")
+			var rec struct {
+				Move, Summary string
+			}
+			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "steward.json"))
+			if err == nil {
+				err = json.Unmarshal(b, &rec)
+			}
+			proposal = rec.Move + ": " + rec.Summary
+			if err == nil && !strings.Contains(task.Prompt, "work/steward.json") {
+				err = errors.New("steward.json is not in the run context")
 			}
 			return err
 		},
@@ -439,22 +446,23 @@ func TestApproverGetsTheStewardsProposal(t *testing.T) {
 			Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
 			Do: func(task runner.Task) error {
 				// An error returned here would only become the escalation
-				// that this test expects anyway.
-				_, err := os.Stat(filepath.Join(task.Dir, "context", "proposal.md"))
-				leaked = !errors.Is(err, fs.ErrNotExist)
+				// that this test expects anyway. The steward of the second
+				// round finds the rejection where the approver left it.
+				b, err := os.ReadFile(filepath.Join(task.Dir, "work", "approver.json"))
+				rejection = err == nil && strings.Contains(string(b), `"verdict": "reject"`) && strings.Contains(task.Prompt, "work/approver.json")
 				return nil
 			},
 		},
 	)
 	e.mustRun(Escalated)
-	if proposal != "open: minor X, effect Y" {
-		t.Errorf("proposal.md = %q", proposal)
+	if proposal != "propose: open: minor X, effect Y" {
+		t.Errorf("steward.json = %q", proposal)
 	}
 	if e.calls(runner.RoleSteward) != 2 {
 		t.Fatalf("steward calls %d", e.calls(runner.RoleSteward))
 	}
-	if leaked {
-		t.Error("proposal.md in the steward's context of the rejection round")
+	if !rejection {
+		t.Error("the steward of the rejection round did not get the approver's rejection")
 	}
 }
 
@@ -1178,7 +1186,7 @@ func TestFixableRejectionGivesStewardOneMoreRound(t *testing.T) {
 		fakerunner.Response{
 			Output: map[string]any{"move": "fix", "summary": "restored", "commit_message": "Restore test"},
 			Do: func(task runner.Task) error {
-				if _, err := os.Stat(filepath.Join(task.Dir, "context", "rejection.md")); err != nil {
+				if _, err := os.Stat(filepath.Join(task.Dir, "work", "approver.json")); err != nil {
 					return err
 				}
 				write(t, filepath.Join(task.Dir, "repo", "src/a.txt"), "restored\n")
@@ -1390,6 +1398,25 @@ func TestLocalPolicyReplacesTargetBranch(t *testing.T) {
 	out := e.mustRun(Escalated)
 	if len(e.forge.Approved) != 0 || !strings.Contains(out.Reason, "needs a human approval") {
 		t.Fatalf("approved %v, reason %q", e.forge.Approved, out.Reason)
+	}
+}
+
+func TestPromptOverrideReadingContextStopsTheRun(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "reviewer.md"), "Read context/findings.json and context/mr.md.\n")
+	e := newEnv(t, nil)
+	e.deps.LocalPolicy = []byte("classifier: {rules: [{id: default, tier: low, when: 'true'}]}\nagents: {reviewer: {prompt: reviewer.md}}\n")
+	e.deps.LocalPolicyPath = filepath.Join(dir, "policy.yml")
+	out, err := e.run()
+	msg := out.Reason
+	if err != nil {
+		msg = err.Error()
+	}
+	if !strings.Contains(msg, "refers to context/") {
+		t.Fatalf("result %s, reason %q, err %v", out.Result, out.Reason, err)
+	}
+	if len(e.forge.Approved) != 0 {
+		t.Fatalf("approved %v", e.forge.Approved)
 	}
 }
 

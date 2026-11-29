@@ -7,6 +7,7 @@
 - **The checkout is treated as hostile.** Project-level Claude Code configuration in the merge request (hooks, MCP servers, `CLAUDE.md`) is not loaded.
 - **Nothing containing the token leaves.** Firehose refuses to post a comment or push a diff that contains the forge token, in plain or encoded form.
 - **State lives on the merge request**, in comments by the firehose identity. Comments by anyone else are never read as state.
+- **Agents cannot change what firehose concluded.** The tier, the findings, the CI result and the verdicts are files firehose writes in `work/`. The steward's sandbox can write the run directory, `work/` included, so firehose does not rely on the files being unwritable: it checks each one against a checksum before reading it back and the whole directory before every agent, and stops if one was changed, added or removed.
 - **Agents cannot commit.** Firehose commits exactly the files it checked against the allowed paths.
 
 For real approvals, give firehose its own identity (a GitLab project or group access token; on GitHub a separate account). A personal token cannot approve its own merge requests and blurs the audit trail.
