@@ -286,11 +286,23 @@ func (c *Client) UpsertComment(ctx context.Context, ref forge.ChangeRef, key, bo
 	return err
 }
 
+// ResolveThread implements forge.Forge. threadID is the node id of a review
+// thread, as ListComments returns it.
+func (c *Client) ResolveThread(ctx context.Context, _ forge.ChangeRef, threadID string) error {
+	const q = `mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }`
+	var out struct{}
+	return c.gql(ctx, q, map[string]any{"id": threadID}, &out)
+}
+
 // PostFinding posts body as a review comment on the new side of f.File at
 // f.Line. It refuses (wrapping forge.ErrSHAMismatch) when sha is no longer
-// the head of the pull request. When the finding has no position or GitHub
-// rejects the position (the line is not part of the diff), body is posted as
-// a conversation comment prefixed with the location.
+// the head of the pull request.
+//
+// A finding is meant to be a review thread, which can be resolved. So when
+// GitHub rejects the line (it is not part of the diff) or the finding has no
+// line, body is posted as a review comment on the file as a whole, prefixed
+// with the location. Only when that is rejected too, or there is no file, is
+// it posted as a conversation comment, which is not a thread.
 func (c *Client) PostFinding(ctx context.Context, ref forge.ChangeRef, sha string, f forge.Finding, body string) error {
 	pr, err := c.getPR(ctx, ref)
 	if err != nil {
@@ -299,19 +311,26 @@ func (c *Client) PostFinding(ctx context.Context, ref forge.ChangeRef, sha strin
 	if sha == "" || pr.Head.SHA != sha {
 		return fmt.Errorf("github: post finding: head is %q, want %q: %w", pr.Head.SHA, sha, forge.ErrSHAMismatch)
 	}
+	// rejected reports whether GitHub refused the place of a review comment,
+	// as opposed to failing for another reason.
+	rejected := func(err error) bool {
+		var ae *APIError
+		return errors.As(err, &ae) && ae.Status == http.StatusUnprocessableEntity
+	}
 	if f.File != "" && f.Line > 0 {
 		in := map[string]any{"body": body, "commit_id": sha, "path": f.File, "line": f.Line, "side": "RIGHT"}
-		_, err := c.do(ctx, http.MethodPost, prPath(ref)+"/comments", nil, in, nil)
-		var ae *APIError
-		if err == nil || !errors.As(err, &ae) || ae.Status != http.StatusUnprocessableEntity {
+		if _, err := c.do(ctx, http.MethodPost, prPath(ref)+"/comments", nil, in, nil); !rejected(err) {
 			return err
 		}
-	}
-	switch {
-	case f.File != "" && f.Line > 0:
 		body = fmt.Sprintf("`%s:%d` — %s", f.File, f.Line, body)
-	case f.File != "":
+	} else if f.File != "" {
 		body = fmt.Sprintf("`%s` — %s", f.File, body)
+	}
+	if f.File != "" {
+		in := map[string]any{"body": body, "commit_id": sha, "path": f.File, "subject_type": "file"}
+		if _, err := c.do(ctx, http.MethodPost, prPath(ref)+"/comments", nil, in, nil); !rejected(err) {
+			return err
+		}
 	}
 	_, err = c.do(ctx, http.MethodPost, issuePath(ref)+"/comments", nil, map[string]string{"body": body}, nil)
 	return err

@@ -251,6 +251,25 @@ func (f *Forge) checkHead(action, sha string) error {
 	return nil
 }
 
+// ResolveThread implements forge.Forge.
+func (f *Forge) ResolveThread(_ context.Context, _ forge.ChangeRef, threadID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Err["ResolveThread"]; err != nil {
+		return err
+	}
+	found := false
+	for i := range f.Comments {
+		if c := &f.Comments[i]; c.ThreadID == threadID && c.Resolvable {
+			c.Resolved, found = true, true
+		}
+	}
+	if !found {
+		return fmt.Errorf("fake: no review thread %q", threadID)
+	}
+	return nil
+}
+
 // PermissionOf implements forge.Forge. Users missing from Perms get PermNone.
 func (f *Forge) PermissionOf(_ context.Context, _, user string) (forge.Permission, error) {
 	f.mu.Lock()

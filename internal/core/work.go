@@ -29,17 +29,16 @@ import (
 
 // The files of the work directory, by the stage that writes them.
 const (
-	fileMR       = "mr.json"                 // open, refreshed after CI and before approving: the merge request
-	fileComments = "comments.json"           // open, refreshed with it: the comment history
-	fileDiff     = "diff.patch"              // open: base..head
-	fileClassify = "classify.json"           // classify: the tier and why
-	filePolicy   = "policy.json"             // prepare: what the policy allows on this merge request
-	fileSince    = "since-last-review.patch" // review: what changed since the commit reviewed last
-	fileReview   = "review.json"             // review: summary and findings
-	fileCI       = "ci.json"                 // ci: state and failed jobs
-	fileSteward  = "steward.json"            // steward: its move and its account of it
-	fileApprover = "approver.json"           // approver: its verdict and reasons
-	fileSpend    = "spend.json"              // every agent call: what this run has cost
+	fileMR       = "mr.json"       // open, refreshed after CI and before approving: the merge request
+	fileComments = "comments.json" // open, refreshed with it: the comment history
+	fileDiff     = "diff.patch"    // open: base..head
+	fileClassify = "classify.json" // classify: the tier and why
+	filePolicy   = "policy.json"   // prepare: what the policy allows on this merge request
+	fileReview   = "review.json"   // review: summary and findings
+	fileCI       = "ci.json"       // ci: state and failed jobs
+	fileSteward  = "steward.json"  // steward: its move and its account of it
+	fileApprover = "approver.json" // approver: its verdict and reasons
+	fileSpend    = "spend.json"    // every agent call: what this run has cost
 )
 
 type workdir struct {

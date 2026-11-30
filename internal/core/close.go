@@ -129,7 +129,7 @@ func (it *iteration) state() (*State, error) {
 	if ok, err := it.work.get(fileReview, &rev); err != nil {
 		return nil, err
 	} else if ok {
-		st.Review = &Review{Summary: rev.Summary, Findings: rev.Findings}
+		st.Review = &Review{Findings: rev.Findings}
 	}
 	if ok, err := it.work.get(fileSteward, &stw); err != nil {
 		return nil, err

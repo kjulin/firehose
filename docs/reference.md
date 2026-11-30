@@ -18,7 +18,8 @@
 
 - **In the checks of the commit** (GitHub only, for now): a line named `firehose` shows the current stage while an iteration runs, and the outcome afterwards. When a person is needed, after an escalation or in observe mode, the line stays pending and says "waiting for a person". Firehose leaves its own line out when it reads CI. When firehose runs as a GitHub Actions job on a pull request of the same repository, it also leaves out the check of its own workflow run, and those of other runs of that workflow file started by `pull_request_target`, so that it does not wait for itself. The workflow that runs firehose must have no other job: firehose cannot tell a sibling job from its own, and stops with an error instead of ignoring it.
 - **In one comment per commit:** the result, the reason and a line of facts, with the details folded.
-- **In review threads:** one per finding.
+- **In review threads:** one per finding. A later review resolves the threads that no longer hold, as any reviewer may. That includes a thread a person opened, when the code now addresses it.
+- **In one comment per commit for the review:** the reviewer's summary and how many findings are new.
 
 ## Controlling one merge request
 

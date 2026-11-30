@@ -94,10 +94,22 @@ func (m *Manager) Open(ctx context.Context, project string, remote forge.GitRemo
 	if err != nil {
 		return nil, err
 	}
-	r := &Repo{GitDir: filepath.Join(state, "mirrors", name+".git"), runs: filepath.Join(state, "runs"), name: name}
-	for _, d := range []string{filepath.Dir(r.GitDir), r.runs} {
+	// The mirror's path goes into a sandbox rule, so that the reviewer's git
+	// can read the history; "!" is a pattern character there. "@" cannot be
+	// part of a project path, so the name stays unambiguous.
+	mirrors := filepath.Join(state, "mirrors")
+	r := &Repo{GitDir: filepath.Join(mirrors, strings.ReplaceAll(name, "!", "@")+".git"), runs: filepath.Join(state, "runs"), name: name}
+	for _, d := range []string{mirrors, r.runs} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
+		}
+	}
+	// A mirror made by an earlier version is kept, under its new name.
+	if old := filepath.Join(mirrors, name+".git"); old != r.GitDir {
+		if _, err := os.Stat(r.GitDir); errors.Is(err, fs.ErrNotExist) {
+			if err := os.Rename(old, r.GitDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
 		}
 	}
 	// Serialise fetches of one mirror; concurrent ones would fight over ref locks.

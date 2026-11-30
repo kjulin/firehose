@@ -53,6 +53,10 @@ func (readOnlyForge) PostFinding(context.Context, forge.ChangeRef, string, forge
 	return nil
 }
 
+func (readOnlyForge) ResolveThread(context.Context, forge.ChangeRef, string) error {
+	return nil
+}
+
 func (readOnlyForge) SetStatus(context.Context, forge.ChangeRef, string, forge.CommitStatus) error {
 	return nil
 }

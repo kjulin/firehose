@@ -55,7 +55,7 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 		}}
 	}
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{look(
-		map[string]any{"summary": "one issue", "findings": []any{
+		map[string]any{"resolved": []string{}, "summary": "one issue", "findings": []any{
 			map[string]any{"file": "src/a.txt", "line": 2, "severity": "minor", "title": "Wrong", "body": "It is wrong."},
 		}},
 		func(task runner.Task) {
@@ -82,7 +82,7 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{look(
 		map[string]any{"verdict": "reject", "reasons": []string{"src/a.txt:2 is wrong"}, "fixable": true},
 		func(task runner.Task) {
-			if rev := readWork(t, task, "review.json"); rev["summary"] != "one issue" || len(rev["findings"].([]any)) != 1 || rev["round"] != float64(1) {
+			if rev := readWork(t, task, "review.json"); rev["summary"] != "one issue" || len(rev["findings"].([]any)) != 1 {
 				t.Errorf("review.json = %v", rev)
 			}
 			if ci := readWork(t, task, "ci.json"); ci["state"] != "green" {
@@ -120,7 +120,7 @@ func TestAChangedWorkDirectoryStopsTheRun(t *testing.T) {
 	tamper := map[string]func(dir string) error{
 		"a stage file is changed": func(dir string) error {
 			// The steward tries to drop the findings of the review.
-			return os.WriteFile(filepath.Join(dir, "review.json"), []byte(`{"round":1,"summary":"fine","findings":[]}`), 0o600)
+			return os.WriteFile(filepath.Join(dir, "review.json"), []byte(`{"summary":"fine","findings":[],"resolved_threads":[]}`), 0o600)
 		},
 		"the tier is lowered": func(dir string) error {
 			b, err := os.ReadFile(filepath.Join(dir, "classify.json"))
@@ -141,7 +141,7 @@ func TestAChangedWorkDirectoryStopsTheRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// More than 100 changed lines: tier high, above the approve ceiling.
 			e := newEnv(t, func(dir string) { write(t, filepath.Join(dir, "src/a.txt"), strings.Repeat("line\n", 150)) })
-			e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"summary": "bad", "findings": []any{
+			e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"resolved": []string{}, "summary": "bad", "findings": []any{
 				map[string]any{"file": "src/a.txt", "line": 2, "severity": "major", "title": "Wrong", "body": "It is wrong."},
 			}}}}
 			e.steward(fakerunner.Response{

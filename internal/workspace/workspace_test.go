@@ -104,8 +104,19 @@ func TestOpenFetchResolve(t *testing.T) {
 	f, ctx := newFixture(t), context.Background()
 	first := f.git(f.seed, "rev-parse", "HEAD")
 	r := f.open()
-	if r.GitDir != filepath.Join(f.mgr.StateDir, "mirrors", "group!proj.git") {
+	if r.GitDir != filepath.Join(f.mgr.StateDir, "mirrors", "group@proj.git") {
 		t.Errorf("GitDir = %s", r.GitDir)
+	}
+	// A mirror from a version that named it with "!" is taken over.
+	old := filepath.Join(f.mgr.StateDir, "mirrors", "group!proj.git")
+	if err := os.Rename(r.GitDir, old); err != nil {
+		t.Fatal(err)
+	}
+	if r = f.open(); r.GitDir == old {
+		t.Fatalf("GitDir = %s", r.GitDir)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old mirror was not renamed")
 	}
 	for _, rev := range []string{"main", "refs/heads/main", first} {
 		if sha, err := r.Resolve(ctx, rev); err != nil || sha != first {

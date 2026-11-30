@@ -82,7 +82,7 @@ func (d *Driver) Run(ctx context.Context, t runner.Task, act chan<- runner.Activ
 	}
 	env := d.env()
 	var scratch []string
-	if t.Access == runner.SandboxedFull {
+	if t.Access.Sandboxed() {
 		if ok, detail := d.sandboxProbe(); !ok {
 			return runner.Result{}, fmt.Errorf("%w: %s", ErrSandbox, detail)
 		}
@@ -343,7 +343,7 @@ func (s *stream) checkInit(e *event) string {
 		return fmt.Sprintf("%d MCP server(s) loaded", len(e.MCPServers))
 	case e.PermissionMode != "dontAsk":
 		return fmt.Sprintf("permission mode is %q, not dontAsk", e.PermissionMode)
-	case s.task.Access == runner.SandboxedFull && !e.SandboxEnabled:
+	case s.task.Access.Sandboxed() && !e.SandboxEnabled:
 		return "the sandbox is not enabled"
 	}
 	return ""

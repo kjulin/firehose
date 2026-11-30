@@ -168,6 +168,10 @@ type Forge interface {
 	// position cannot be placed on the diff it falls back to a plain comment.
 	PostFinding(ctx context.Context, ref ChangeRef, sha string, f Finding, body string) error
 
+	// ResolveThread marks a review thread as resolved. threadID is the
+	// ThreadID of a Comment that ListComments returned as Resolvable.
+	ResolveThread(ctx context.Context, ref ChangeRef, threadID string) error
+
 	// CIStatus reports the state of CI on sha. It must not count the status
 	// that SetStatus writes: firehose would wait for itself.
 	CIStatus(ctx context.Context, ref ChangeRef, sha string) (CIStatus, error)

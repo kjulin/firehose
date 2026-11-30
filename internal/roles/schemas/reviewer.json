@@ -1,16 +1,17 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "findings"],
+  "required": ["summary", "findings", "resolved"],
   "properties": {
     "summary": {
       "type": "string",
       "minLength": 1,
-      "description": "Two to five sentences: what the change does and your overall assessment."
+      "description": "Posted as a comment: what the change does, what this review found, and your overall assessment."
     },
     "findings": {
       "type": "array",
-      "maxItems": 30,
+      "maxItems": 10,
+      "description": "New findings only: nothing that already has an open thread.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -35,6 +36,11 @@
           }
         }
       }
+    },
+    "resolved": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "Thread ids, from work/comments.json, of the open threads that no longer hold. Empty if there are none."
     }
   }
 }

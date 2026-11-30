@@ -205,11 +205,18 @@ func (c *Client) UpsertComment(ctx context.Context, ref forge.ChangeRef, key, bo
 	return err
 }
 
+// ResolveThread implements forge.Forge. threadID is the id of a discussion.
+func (c *Client) ResolveThread(ctx context.Context, ref forge.ChangeRef, threadID string) error {
+	_, err := c.do(ctx, http.MethodPut, mrPath(ref)+"/discussions/"+url.PathEscape(threadID), url.Values{"resolved": {"true"}}, nil, nil)
+	return err
+}
+
 // PostFinding posts body as a diff discussion on the new side of f.File at
 // f.Line. It refuses (wrapping forge.ErrSHAMismatch) when sha is no longer the
 // head of the merge request's diff. When the finding has no position or
-// GitLab rejects the position, body is posted as a plain note prefixed with
-// the location.
+// GitLab rejects the position, body is posted as a discussion without a
+// position, prefixed with the location: that is still a thread, which can be
+// resolved.
 func (c *Client) PostFinding(ctx context.Context, ref forge.ChangeRef, sha string, f forge.Finding, body string) error {
 	mr, err := c.getMR(ctx, ref)
 	if err != nil {
@@ -244,7 +251,7 @@ func (c *Client) PostFinding(ctx context.Context, ref forge.ChangeRef, sha strin
 	case f.File != "":
 		body = fmt.Sprintf("`%s` — %s", f.File, body)
 	}
-	_, err = c.do(ctx, http.MethodPost, mrPath(ref)+"/notes", nil, map[string]string{"body": body}, nil)
+	_, err = c.do(ctx, http.MethodPost, mrPath(ref)+"/discussions", nil, map[string]string{"body": body}, nil)
 	return err
 }
 

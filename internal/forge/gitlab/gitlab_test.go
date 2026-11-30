@@ -284,33 +284,42 @@ func TestUpsertComment(t *testing.T) {
 
 func TestPostFinding(t *testing.T) {
 	const mr = `{"sha":"head","diff_refs":{"base_sha":"base","start_sha":"start","head_sha":"head"}}`
-	disc, notes := "POST "+mrAPI+"/discussions", "POST "+mrAPI+"/notes"
+	disc := "POST " + mrAPI + "/discussions"
 	tests := []struct {
-		name       string
-		sha        string
-		f          forge.Finding
-		discStatus int // 0: discussions must not be called
-		wantNote   string
-		wantErr    bool
+		name      string
+		sha       string
+		f         forge.Finding
+		posStatus int    // answer to a discussion with a position; 0: none must be sent
+		wantPlain string // body of the discussion without a position; "": none must be sent
+		wantErr   bool
 	}{
-		{name: "on the diff", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, discStatus: 201},
-		{name: "position rejected", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, discStatus: 400, wantNote: "`a.go:3` — body"},
-		{name: "position unprocessable", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, discStatus: 422, wantNote: "`a.go:3` — body"},
-		{name: "no line", sha: "head", f: forge.Finding{File: "a.go"}, wantNote: "`a.go` — body"},
-		{name: "no file", sha: "head", f: forge.Finding{Line: 3}, wantNote: "body"},
-		{name: "server error is not a fallback", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, discStatus: 500, wantErr: true},
+		{name: "on the diff", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, posStatus: 201},
+		{name: "position rejected", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, posStatus: 400, wantPlain: "`a.go:3` — body"},
+		{name: "position unprocessable", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, posStatus: 422, wantPlain: "`a.go:3` — body"},
+		{name: "no line", sha: "head", f: forge.Finding{File: "a.go"}, wantPlain: "`a.go` — body"},
+		{name: "no file", sha: "head", f: forge.Finding{Line: 3}, wantPlain: "body"},
+		{name: "server error is not a fallback", sha: "head", f: forge.Finding{File: "a.go", Line: 3}, posStatus: 500, wantErr: true},
 		{name: "stale diff", sha: "old", f: forge.Finding{File: "a.go", Line: 3}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := newGL(t)
 			g.on("GET "+mrAPI, reply(200, mr))
-			if tt.discStatus != 0 {
-				g.on(disc, reply(tt.discStatus, `{"message":"400 Bad request - Note {:line_code=>[\"can't be blank\"]}"}`))
-			}
-			if tt.wantNote != "" {
-				g.on(notes, reply(201, `{}`))
-			}
+			var withPos, plain []map[string]any
+			g.on(disc, func(w http.ResponseWriter, r *http.Request) {
+				g.mu.Lock()
+				b := g.bodies[disc]
+				g.mu.Unlock()
+				if b["position"] != nil {
+					withPos = append(withPos, b)
+					w.WriteHeader(tt.posStatus)
+					w.Write([]byte(`{"message":"400 Bad request - Note {:line_code=>[\"can't be blank\"]}"}`))
+					return
+				}
+				plain = append(plain, b)
+				w.WriteHeader(201)
+				w.Write([]byte(`{}`))
+			})
 			err := g.PostFinding(ctx, ref, tt.sha, tt.f, "body")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v", err)
@@ -318,15 +327,19 @@ func TestPostFinding(t *testing.T) {
 			if tt.sha == "old" && !errors.Is(err, forge.ErrSHAMismatch) {
 				t.Errorf("stale diff err = %v", err)
 			}
-			if tt.discStatus == 201 {
+			if (tt.posStatus != 0) != (len(withPos) == 1) {
+				t.Errorf("discussions with a position: %v", withPos)
+			}
+			if tt.posStatus == 201 {
 				want := map[string]any{"position_type": "text", "base_sha": "base", "start_sha": "start", "head_sha": "head",
 					"new_path": "a.go", "old_path": "a.go", "new_line": 3.0}
-				if got := g.bodies[disc]; got["body"] != "body" || fmt.Sprint(got["position"]) != fmt.Sprint(want) {
+				if got := withPos[0]; got["body"] != "body" || fmt.Sprint(got["position"]) != fmt.Sprint(want) {
 					t.Errorf("discussion body = %v", got)
 				}
 			}
-			if tt.wantNote != "" && g.bodies[notes]["body"] != tt.wantNote {
-				t.Errorf("note = %q, want %q", g.bodies[notes]["body"], tt.wantNote)
+			// The fallback is a discussion too, so that it can be resolved.
+			if tt.wantPlain == "" && len(plain) != 0 || tt.wantPlain != "" && (len(plain) != 1 || plain[0]["body"] != tt.wantPlain) {
+				t.Errorf("discussion without a position = %v, want %q", plain, tt.wantPlain)
 			}
 		})
 	}
@@ -613,5 +626,20 @@ func TestTokenNeverInErrors(t *testing.T) {
 	var ae *APIError
 	if !errors.As(e2, &ae) || ae.Status != 403 || ae.Method != "GET" || ae.Path != "/projects/g%2Fsub%2Fp/merge_requests/7" || ae.Message != "bad token [redacted]" {
 		t.Errorf("APIError = %+v", ae)
+	}
+}
+
+func TestResolveThread(t *testing.T) {
+	g := newGL(t)
+	var resolved string
+	g.on("PUT "+mrAPI+"/discussions/d%2F1", func(w http.ResponseWriter, r *http.Request) {
+		resolved = r.URL.Query().Get("resolved")
+		w.Write([]byte(`{}`))
+	})
+	if err := g.ResolveThread(ctx, ref, "d/1"); err != nil {
+		t.Fatal(err)
+	}
+	if resolved != "true" {
+		t.Errorf("resolved = %q", resolved)
 	}
 }

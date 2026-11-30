@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -27,12 +28,26 @@ const (
 	// SandboxedFull: all tools including a shell, confined by Task.Sandbox.
 	// The driver must refuse to start if the sandbox is unavailable.
 	SandboxedFull
+	// SandboxedRead: ReadOnly plus a shell, for looking at the history with
+	// git and for running what the agent wants to check. The shell is not
+	// restricted in what it runs: it is confined by the sandbox, with no
+	// network and nothing to write to but Task.Dir. Of Task.Sandbox only
+	// DenyRead and AllowRead apply. No edit tools.
+	SandboxedRead
 )
+
+// ErrSandbox is what a driver's Run wraps when the sandbox that a task needs
+// cannot be used on this machine.
+var ErrSandbox = errors.New("sandbox unavailable")
+
+// Sandboxed reports whether a runs commands in the sandbox.
+func (a Access) Sandboxed() bool { return a == SandboxedFull || a == SandboxedRead }
 
 // SandboxPolicy confines a SandboxedFull agent.
 type SandboxPolicy struct {
 	WritePaths   []string // absolute dirs the agent may write to
 	DenyRead     []string // absolute paths the agent must not read
+	AllowRead    []string // absolute paths inside a DenyRead path that it may read all the same
 	NetworkAllow []string // hostnames the shell may reach; nothing else
 }
 

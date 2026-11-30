@@ -46,6 +46,7 @@ type settings struct {
 		Filesystem               struct {
 			AllowWrite []string `json:"allowWrite"`
 			DenyRead   []string `json:"denyRead"`
+			AllowRead  []string `json:"allowRead"`
 		} `json:"filesystem"`
 		Network struct {
 			AllowedDomains      []string `json:"allowedDomains"`
@@ -697,5 +698,62 @@ func TestRunRejectsUnusableTempDir(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(tmp); len(left) != 0 {
 		t.Errorf("temp directory not cleaned up: %v", left)
+	}
+}
+
+// The read-only shell profile is the read-only one plus a shell that is
+// sandboxed with no network and no write paths. What the shell runs is not
+// restricted: the sandbox is the boundary.
+func TestArgsSandboxedRead(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	d := New("claude")
+	task := runner.Task{
+		Dir: "/work/run", Schema: schema, Access: runner.SandboxedRead,
+		Sandbox: runner.SandboxPolicy{DenyRead: []string{"/home/u/.ssh", "/state/mirrors"}, AllowRead: []string{"/state/mirrors/o@r.git"}},
+	}
+	argv, err := d.Args(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := parseSettings(t, argv)
+	checkIsolation(t, argv, s)
+	if got := flag(t, argv, "--tools"); got != "Bash,Read,Grep,Glob" {
+		t.Errorf("--tools = %q", got)
+	}
+	sb := s.Sandbox
+	if sb == nil || !sb.Enabled || !sb.FailIfUnavailable || sb.AllowUnsandboxedCommands == nil || *sb.AllowUnsandboxedCommands {
+		t.Fatalf("sandbox must be on, required, with no unsandboxed escape: %+v", sb)
+	}
+	if !sb.AutoAllowBashIfSandboxed {
+		t.Error("sandboxed commands must run without prompts")
+	}
+	if len(sb.Filesystem.AllowWrite) != 0 || len(sb.Network.AllowedDomains) != 0 || !sb.Network.StrictAllowlist {
+		t.Errorf("no write paths and no network: %+v %+v", sb.Filesystem, sb.Network)
+	}
+	if !slices.Contains(sb.Filesystem.DenyRead, "/home/u/.ssh") || !slices.Contains(sb.Filesystem.DenyRead, "/state/mirrors") {
+		t.Errorf("denyRead = %q", sb.Filesystem.DenyRead)
+	}
+	// Its own history is re-opened inside the hidden directory of mirrors.
+	if !slices.Equal(sb.Filesystem.AllowRead, []string{"/state/mirrors/o@r.git"}) {
+		t.Errorf("allowRead = %q", sb.Filesystem.AllowRead)
+	}
+	if len(s.Permissions.Allow) != 0 {
+		t.Errorf("allow = %q", s.Permissions.Allow)
+	}
+	for _, tool := range []string{"Edit", "Write"} {
+		if !slices.Contains(s.Permissions.Deny, tool) {
+			t.Errorf("%s must be denied", tool)
+		}
+	}
+	if slices.Contains(s.Permissions.Deny, "Bash") {
+		t.Error("Bash must not be denied outright")
+	}
+
+	// It takes no write paths and no network hosts, and only clean paths.
+	for _, p := range []runner.SandboxPolicy{{WritePaths: []string{"/work/run/repo"}}, {NetworkAllow: []string{"example.org"}}, {AllowRead: []string{"/state/mirrors/o!r.git"}}} {
+		task.Sandbox = p
+		if _, err := d.Args(task); err == nil {
+			t.Errorf("accepted %+v", p)
+		}
 	}
 }

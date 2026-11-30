@@ -2,7 +2,8 @@
 
 - **Only firehose holds the forge token.** Agents get files to read and return a structured result. Firehose itself posts, commits, pushes, approves and merges.
 - **Everything is pinned to a commit.** Approval and merge are sent with the expected commit, so the forge refuses them if someone pushed in between. A push is a compare-and-swap on the branch.
-- **The reviewer, classifier and approver are read-only.** They have no shell, no web access and no edit tools.
+- **The classifier and approver are read-only.** They have no shell, no web access and no edit tools.
+- **The reviewer has a shell in Claude Code's sandbox, and no edit tools.** It uses the shell to read the history of the branch with git and to run what it wants to check. What it runs is not restricted; the sandbox is the boundary. The shell has no network and can write nowhere but the run directory. It can read what the steward can read, which means files on the machine outside the run directory, except the credential locations and `sandbox.deny_read`. Of firehose's mirrors of repositories it can read only the one of this repository. After the reviewer, firehose restores the checkout to the commit, and checks `work/` as before every agent.
 - **The steward runs in Claude Code's sandbox.** It can write only inside the checkout and a build-result cache that is empty at the start of each run, cannot read credential locations, and can reach only the hosts on `sandbox.network_allow`. The forge host is never allowed, so a stolen token could not be used.
 - **The checkout is treated as hostile.** Project-level Claude Code configuration in the merge request (hooks, MCP servers, `CLAUDE.md`) is not loaded.
 - **Nothing containing the token leaves.** Firehose refuses to post a comment or push a diff that contains the forge token, in plain or encoded form.
@@ -14,9 +15,9 @@ For real approvals, give firehose its own identity (a GitLab project or group ac
 
 ## Sandbox on Linux
 
-On hosts where AppArmor restricts unprivileged user namespaces (Ubuntu 24.04 and later by default), Claude Code's sandbox cannot start its seccomp helper, and every steward command fails. `firehose doctor` reports this. Two ways forward:
+On hosts where AppArmor restricts unprivileged user namespaces (Ubuntu 24.04 and later by default), Claude Code's sandbox cannot start its seccomp helper, and every command of the steward and of the reviewer's shell fails. `firehose doctor` reports this. Two ways forward:
 
 - Lift the AppArmor restriction for `bwrap` on that host. This keeps the full sandbox.
 - Set `sandbox.allow_unix_sockets: true`. The file and network restrictions still apply, but sandboxed commands can connect to unix sockets on the host. Firehose hides common ones such as the Docker socket; add any others to `sandbox.deny_read`.
 
-The classifier, reviewer and approver are not affected.
+The classifier and approver are not affected.

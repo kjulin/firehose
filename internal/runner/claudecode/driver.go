@@ -23,7 +23,7 @@ import (
 // Errors returned by Run, wrapped with detail. Test with errors.Is.
 var (
 	ErrNotFound  = errors.New("claude-code: binary not found")
-	ErrSandbox   = errors.New("claude-code: sandbox unavailable")
+	ErrSandbox   = fmt.Errorf("claude-code: %w", runner.ErrSandbox)
 	ErrIsolation = errors.New("claude-code: session did not start with the requested restrictions")
 	ErrExit      = errors.New("claude-code: process failed")
 	ErrAgent     = errors.New("claude-code: run ended in an error")
@@ -79,6 +79,7 @@ func (d *Driver) mode() string {
 
 var (
 	readOnlyTools = []string{"Read", "Grep", "Glob"}
+	shellTools    = []string{"Bash", "Read", "Grep", "Glob"}
 	fullTools     = []string{"Bash", "Read", "Edit", "Write", "Grep", "Glob"}
 	efforts       = []string{"low", "medium", "high", "xhigh", "max"}
 
@@ -94,8 +95,11 @@ var (
 )
 
 func tools(a runner.Access) []string {
-	if a == runner.SandboxedFull {
+	switch a {
+	case runner.SandboxedFull:
 		return fullTools
+	case runner.SandboxedRead:
+		return shellTools
 	}
 	return readOnlyTools
 }
@@ -118,6 +122,8 @@ func tools(a runner.Access) []string {
 // SandboxedFull adds Bash, Edit and Write: Bash runs only inside the built-in
 // sandbox built from Task.Sandbox, Edit and Write only under WritePaths. Dir
 // itself and a private temp dir are always writable by sandboxed commands.
+// SandboxedRead adds Bash alone, in the same sandbox with no network and no
+// write paths.
 func (d *Driver) Args(t runner.Task) ([]string, error) { return d.args(t, nil) }
 
 // args is Args with scratch: extra directories sandboxed commands may write
@@ -125,8 +131,11 @@ func (d *Driver) Args(t runner.Task) ([]string, error) { return d.args(t, nil) }
 // the settings grant the file tools nothing there; that the tools are in fact
 // refused is not tested against the real CLI.
 func (d *Driver) args(t runner.Task, scratch []string) ([]string, error) {
-	if t.Access != runner.ReadOnly && t.Access != runner.SandboxedFull {
+	if t.Access != runner.ReadOnly && !t.Access.Sandboxed() {
 		return nil, fmt.Errorf("claude-code: unknown access profile %d", t.Access)
+	}
+	if t.Access == runner.SandboxedRead && len(t.Sandbox.WritePaths)+len(t.Sandbox.NetworkAllow) > 0 {
+		return nil, errors.New("claude-code: a read-only shell takes no write paths and no network hosts")
 	}
 	if !filepath.IsAbs(t.Dir) {
 		return nil, fmt.Errorf("claude-code: task dir %q must be absolute", t.Dir)
@@ -184,7 +193,7 @@ func (d *Driver) args(t runner.Task, scratch []string) ([]string, error) {
 // t.Dir, which have to be added as working directories for the file tools.
 func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, error) {
 	p := t.Sandbox
-	for _, path := range slices.Concat(p.WritePaths, p.DenyRead, scratch) {
+	for _, path := range slices.Concat(p.WritePaths, p.DenyRead, p.AllowRead, scratch) {
 		if err := checkPath(path); err != nil {
 			return "", nil, err
 		}
@@ -198,8 +207,11 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 	hide(credentialsFile())
 
 	deny := []string{"WebFetch", "WebSearch", "Agent", "Task", "NotebookEdit"}
-	if t.Access == runner.ReadOnly {
+	switch t.Access {
+	case runner.ReadOnly:
 		deny = append(deny, "Bash", "Edit", "Write")
+	case runner.SandboxedRead:
+		deny = append(deny, "Edit", "Write")
 	}
 	perms := map[string]any{
 		"defaultMode":                  "dontAsk",
@@ -208,7 +220,7 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 	s := map[string]any{"disableAllHooks": true, "permissions": perms}
 
 	var addDirs []string
-	if t.Access == runner.SandboxedFull {
+	if t.Access.Sandboxed() {
 		for _, h := range p.NetworkAllow {
 			if strings.TrimSpace(h) == "" {
 				return "", nil, errors.New("claude-code: empty host in network allowlist")
@@ -242,11 +254,16 @@ func (d *Driver) settings(t runner.Task, scratch []string) (string, []string, er
 			"enabled":                  true,
 			"failIfUnavailable":        true,
 			"allowUnsandboxedCommands": false,
+			// The sandbox is the boundary: inside it a command needs no
+			// further permission.
 			"autoAllowBashIfSandboxed": true,
 			"excludedCommands":         []string{},
 			"filesystem": map[string]any{
 				"allowWrite": orEmpty(slices.Concat(p.WritePaths, scratch)),
 				"denyRead":   orEmpty(denyRead),
+				// The narrower path wins: this re-opens a path inside one
+				// that denyRead hides.
+				"allowRead": orEmpty(p.AllowRead),
 			},
 			"network":     network,
 			"credentials": map[string]any{"envVars": envDeny},
