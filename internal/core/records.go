@@ -149,13 +149,12 @@ func newCIRec(ci forge.CIStatus) ciRec {
 	return rec
 }
 
-// stewardRec is the steward's move.
-type stewardRec struct {
+// fixRec is the steward's move.
+type fixRec struct {
 	Move          string   `json:"move"` // fix | escalate
 	Summary       string   `json:"summary"`
 	CommitMessage string   `json:"commit_message,omitempty"`
-	Changed       []string `json:"changed_files"`    // what it left changed in the checkout
-	Pushed        string   `json:"pushed,omitempty"` // the commit firehose made of a fix
+	Changed       []string `json:"changed_files"` // what it left changed in the checkout
 }
 
 // approveRec is whether the commit is approved, and why. Approved means

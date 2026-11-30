@@ -46,14 +46,14 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (Outcome, error) {
 // pipeline is one iteration. A stage returns nil to let the next one run, or
 // the end of the iteration.
 //
-// approve answers one question: is this commit approved? If it is not, the
-// steward answers the other one: can I make it ready? It pushes a fix, and
-// the next iteration starts over on the new commit, or it hands the merge
-// request to a person. Either way it ends the iteration, so merge is only
-// reached for an approved commit.
+// approve answers one question: is this commit approved? If it is not, fix
+// answers the other one: can the steward make it ready? Firehose pushes its
+// fix, and the next iteration starts over on the new commit, or it hands the
+// merge request to a person. Either way fix ends the iteration, so merge is
+// only reached for an approved commit.
 func (it *iteration) pipeline() *end {
 	return inOrder(it.preflight, it.prepare, it.classify, it.review, it.awaitCI,
-		it.approve, it.steward, it.merge)
+		it.approve, it.fix, it.merge)
 }
 
 // inOrder runs stages one after the other and returns the first end.

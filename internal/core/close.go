@@ -85,6 +85,9 @@ func (it *iteration) record(out Outcome) error {
 		return err
 	}
 	st.Result, st.Reason = out.Result, out.Reason
+	if st.Steward != nil {
+		st.Steward.Pushed = out.NewSHA
+	}
 	st.Observe = it.observe && out.Result != Superseded
 	st.Superseded = out.Result == Superseded
 
@@ -122,7 +125,7 @@ func (it *iteration) state() (*State, error) {
 	st := &State{V: 1, SHA: it.head}
 	var cl classifyRec
 	var rev reviewRec
-	var stw stewardRec
+	var stw fixRec
 	var apr approveRec
 	var spend spendRec
 	if ok, err := it.work.get(fileClassify, &cl); err != nil {
@@ -135,10 +138,10 @@ func (it *iteration) state() (*State, error) {
 	} else if ok {
 		st.Review = &Review{Findings: rev.Findings}
 	}
-	if ok, err := it.work.get(fileSteward, &stw); err != nil {
+	if ok, err := it.work.get(fileFix, &stw); err != nil {
 		return nil, err
 	} else if ok {
-		st.Steward = &StewardRec{Move: stw.Move, Summary: stw.Summary, Pushed: stw.Pushed}
+		st.Steward = &StewardRec{Move: stw.Move, Summary: stw.Summary}
 	}
 	if ok, err := it.work.get(fileApprove, &apr); err != nil {
 		return nil, err
