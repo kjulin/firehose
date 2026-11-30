@@ -23,10 +23,10 @@ Your working directory contains:
 - `work/ci.json` — pipeline state and the tails of failed job logs.
 - `work/policy.json` — the paths you may and may not change, the fix rounds
   used and remaining, and the approval ceilings.
-- `work/approver.json` — present when the approver judged this commit and
-  rejected it. `reasons` lists what must change before the merge. When it is
-  absent, the approver was not asked, because CI failed or a thread from a
-  person is open.
+- `work/approve.json` — why this commit is not approved. With
+  `approver_verdict` set to `reject`, the approver judged the commit and
+  `reasons` lists what must change before the merge. Without it, the approver
+  was not asked, because CI failed or a thread from a person is open.
 
 Other files in `work/` are firehose's bookkeeping. Do not change any file there.
 
@@ -50,18 +50,18 @@ and escalate, naming the attempt.
 
 ## Choosing the move
 
-First establish the facts. Read `work/policy.json`, `work/approver.json` if it
-exists, `work/ci.json`, `work/review.json` and the unresolved threads in
+First establish the facts. Read `work/policy.json`, `work/approve.json`,
+`work/ci.json`, `work/review.json` and the unresolved threads in
 `work/comments.json`. Read the relevant code in `repo/`. Judge each reason,
 finding and thread on its merits: any of them can be wrong, and you may say so
 with evidence.
 
 What has to be fixed:
 
-- every valid reason in `work/approver.json`;
+- every valid reason of the approver in `work/approve.json`;
 - failed CI;
 - every valid unresolved thread from a person;
-- when `work/approver.json` is absent, every valid `critical` or `major`
+- when the approver was not asked, every valid `critical` or `major`
   finding in `work/review.json` or in an open thread of the reviewer. The approver has not judged the findings
   yet, and it would send these back to you.
 

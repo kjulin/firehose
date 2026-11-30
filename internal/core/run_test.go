@@ -109,7 +109,7 @@ func newEnv(t *testing.T, edit func(dir string)) *env {
 	e.runner = &fakerunner.Runner{Script: map[runner.Role][]fakerunner.Response{
 		runner.RoleReviewer: {{Output: map[string]any{"resolved": []string{}, "summary": "fine", "findings": []any{}}}},
 		runner.RoleSteward:  {{Output: map[string]any{"move": "escalate", "summary": "cannot fix it", "commit_message": ""}}},
-		runner.RoleApprover: {{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false}}},
+		runner.RoleApprover: {{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}}}},
 	}}
 	live := false
 	op, err := config.LoadOperator("", false)
@@ -167,9 +167,9 @@ func (e *env) steward(rs ...fakerunner.Response) {
 	e.runner.Script[runner.RoleApprover] = append(as, approval)
 }
 
-var approval = fakerunner.Response{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false}}
+var approval = fakerunner.Response{Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}}}
 
-var rejection = fakerunner.Response{Output: map[string]any{"verdict": "reject", "reasons": []string{"src/a.txt:2 is wrong"}, "fixable": true}}
+var rejection = fakerunner.Response{Output: map[string]any{"verdict": "reject", "reasons": []string{"src/a.txt:2 is wrong"}}}
 
 func fixResponse(t *testing.T, rel, body string) fakerunner.Response {
 	return fakerunner.Response{
@@ -348,9 +348,9 @@ func TestStewardGetsTheApproversRejection(t *testing.T) {
 	e.steward(fakerunner.Response{
 		Output: map[string]any{"move": "escalate", "summary": "a human decides", "commit_message": ""},
 		Do: func(task runner.Task) error {
-			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "approver.json"))
-			got = err == nil && strings.Contains(string(b), `"verdict": "reject"`) && strings.Contains(string(b), "src/a.txt:2 is wrong") &&
-				strings.Contains(task.Prompt, "work/approver.json")
+			b, err := os.ReadFile(filepath.Join(task.Dir, "work", "approve.json"))
+			got = err == nil && strings.Contains(string(b), `"approver_verdict": "reject"`) && strings.Contains(string(b), "src/a.txt:2 is wrong") &&
+				strings.Contains(task.Prompt, "work/approve.json")
 			return nil
 		},
 	})
@@ -459,7 +459,7 @@ func TestProtectedPathForcesTopTierAndBlocksApproval(t *testing.T) {
 	if len(e.forge.Approved) != 0 {
 		t.Fatal("approved a change to the policy file")
 	}
-	if !strings.Contains(out.Reason, "needs a human approval") {
+	if !strings.Contains(out.Reason, "above what firehose may approve") {
 		t.Fatalf("reason %q", out.Reason)
 	}
 	// The policy that applied was the target branch's, not the MR's.
@@ -581,7 +581,7 @@ func TestSwitchedOffWhileWaitingForCI(t *testing.T) {
 func TestApproveRefusedWhenHeadMovesAtTheLastMoment(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
-		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false},
+		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}},
 		Do:     func(runner.Task) error { e.forge.SetHead(movedHead); return nil },
 	}}
 	e.superseded(movedHead)
@@ -750,7 +750,7 @@ func TestSupersededWhenTheForgeLagsBehindAForcePush(t *testing.T) {
 // stands for a person acting on the merge request during the agent's run.
 func (e *env) approverThen(do func()) {
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
-		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}, "fixable": false},
+		Output: map[string]any{"verdict": "approve", "reasons": []string{"correct and matches intent"}},
 		Do:     func(runner.Task) error { do(); return nil },
 	}}
 }
@@ -765,7 +765,7 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 		reason   string
 	}{
 		{"off label", func(e *env) { e.forge.Change.Labels = []string{"firehose:off"} }, Skipped, 0, "enabled_when is false"},
-		{"no-approve label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-approve"} }, Escalated, 0, "approval was switched off"},
+		{"no-approve label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-approve"} }, Escalated, 0, "approval is switched off"},
 		{"review thread", func(e *env) { e.forge.AddThread("alice", "Please wait.", false) }, Escalated, 0, "1 unresolved review thread(s) from people"},
 		{"draft", func(e *env) { e.forge.Change.Draft = true }, Escalated, 0, "merge request is a draft"},
 		{"conflict", func(e *env) { e.forge.Change.HasConflicts = true }, Escalated, 0, "merge request has conflicts"},
@@ -800,23 +800,6 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A refusal that comes with a moved head is a superseded run, not an
-// escalation: nobody is asked to look at a commit that is no longer the head.
-func TestApprovalRefusedAfterTheHeadMovedIsSuperseded(t *testing.T) {
-	e := newEnv(t, nil)
-	e.forge.Err["Approve"] = fmt.Errorf("fake: approve rejected: %w", forge.ErrRefused)
-	e.forge.OnApprove = func() { e.forge.SetHead(movedHead) }
-	e.superseded(movedHead)
-	if len(e.forge.Approved)+len(e.forge.Merged) != 0 {
-		t.Fatal("approved or merged")
-	}
-	for _, c := range e.forge.Comments {
-		if strings.Contains(c.Body, "needs a human") {
-			t.Fatalf("escalated:\n%s", c.Body)
-		}
 	}
 }
 
@@ -1049,12 +1032,12 @@ func TestDraftBlocksApproval(t *testing.T) {
 	e.mustRun(Escalated)
 }
 
-func TestFixableRejectionGoesToTheSteward(t *testing.T) {
+func TestRejectionGoesToTheSteward(t *testing.T) {
 	e := newEnv(t, nil)
 	e.steward(fakerunner.Response{
 		Output: map[string]any{"move": "fix", "summary": "restored", "commit_message": "Restore test"},
 		Do: func(task runner.Task) error {
-			if _, err := os.Stat(filepath.Join(task.Dir, "work", "approver.json")); err != nil {
+			if _, err := os.Stat(filepath.Join(task.Dir, "work", "approve.json")); err != nil {
 				return err
 			}
 			write(t, filepath.Join(task.Dir, "repo", "src/a.txt"), "restored\n")
@@ -1119,12 +1102,13 @@ func TestStewardIsNotAskedWhenItCouldNotPush(t *testing.T) {
 }
 
 // Where only a person can approve, the approver is still asked: its
-// rejection gives the steward work, and its approval is passed on as advice.
-func TestApproverIsAdvisoryOnADraft(t *testing.T) {
+// rejection gives the steward work, and its approval is passed on to the
+// person.
+func TestApproverIsAskedOnADraft(t *testing.T) {
 	e := newEnv(t, nil)
 	e.forge.Change.Draft = true
 	out := e.mustRun(Escalated)
-	if want := "not eligible for approval: merge request is a draft; firehose's approver would approve"; out.Reason != want {
+	if want := "the approver would approve, but firehose does not: merge request is a draft"; out.Reason != want {
 		t.Fatalf("reason %q, want %q", out.Reason, want)
 	}
 	if e.calls(runner.RoleApprover) != 1 || e.calls(runner.RoleSteward) != 0 || len(e.forge.Approved) != 0 {
@@ -1137,12 +1121,15 @@ func TestApproverIsAdvisoryOnADraft(t *testing.T) {
 	e.mustRun(Pushed)
 }
 
-func TestNonFixableRejectionEscalates(t *testing.T) {
+func TestApproverEscalationGoesToAPerson(t *testing.T) {
 	e := newEnv(t, nil)
-	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{Output: map[string]any{"verdict": "reject", "reasons": []string{"product decision"}, "fixable": false}}}
-	e.mustRun(Escalated)
-	if e.calls(runner.RoleSteward) != 0 {
-		t.Fatal("steward ran after a non-fixable rejection")
+	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{Output: map[string]any{"verdict": "escalate", "reasons": []string{"product decision"}}}}
+	out := e.mustRun(Escalated)
+	if e.calls(runner.RoleSteward) != 0 || !strings.Contains(out.Reason, "product decision") {
+		t.Fatalf("steward calls %d, reason %q", e.calls(runner.RoleSteward), out.Reason)
+	}
+	if st := e.state(); st.Approver == nil || st.Approver.Verdict != "escalate" {
+		t.Fatalf("state = %+v, want the approver's verdict recorded", st)
 	}
 }
 
@@ -1368,7 +1355,7 @@ func TestLocalPolicyReplacesTargetBranch(t *testing.T) {
 	e.deps.LocalPolicy = []byte("classifier: {rules: [{id: default, tier: low, when: 'true'}]}\n")
 	e.deps.LocalPolicyPath = "/etc/firehose/policy.yml"
 	out := e.mustRun(Escalated)
-	if len(e.forge.Approved) != 0 || !strings.Contains(out.Reason, "needs a human approval") {
+	if len(e.forge.Approved) != 0 || !strings.Contains(out.Reason, "above what firehose may approve") {
 		t.Fatalf("approved %v, reason %q", e.forge.Approved, out.Reason)
 	}
 }

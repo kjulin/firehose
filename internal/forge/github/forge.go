@@ -365,6 +365,11 @@ func (c *Client) Approve(ctx context.Context, ref forge.ChangeRef, sha string) e
 			}
 			return forge.Refused(fmt.Sprintf("github: approve refused: %d %s (the token needs write access to pull requests)", ae.Status, ae.Message), ae)
 		case http.StatusUnprocessableEntity:
+			// Also GitHub's answer when sha left the pull request between the
+			// check above and the review: that is a moved head, not a refusal.
+			if now, gerr := c.getPR(ctx, ref); gerr == nil && now.Head.SHA != sha {
+				return fmt.Errorf("github: approve: %w (head moved to %s)", forge.ErrSHAMismatch, now.Head.SHA)
+			}
 			return forge.Refused(fmt.Sprintf("github: approve rejected: %d %s (GitHub refuses, for example, an author's approval of their own pull request)", ae.Status, ae.Message), ae)
 		}
 	}

@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "reasons", "fixable"],
+  "required": ["verdict", "reasons"],
   "properties": {
     "verdict": {"type": "string", "enum": ["approve", "reject", "escalate"]},
     "reasons": {
@@ -10,10 +10,6 @@
       "maxItems": 20,
       "items": {"type": "string", "minLength": 1},
       "description": "Concrete reasons for the verdict, each citing a file, line or context file."
-    },
-    "fixable": {
-      "type": "boolean",
-      "description": "Only meaningful for reject: true if a further code change could resolve every reason, false if a human must decide. False for approve and escalate."
     }
   }
 }

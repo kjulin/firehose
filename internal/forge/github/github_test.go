@@ -621,6 +621,17 @@ func TestApprove(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+	// A force-push between the check of the head and the review takes the
+	// commit out of the pull request, and GitHub answers 422.
+	t.Run("head moved before the review was accepted", func(t *testing.T) {
+		g := newGH(t)
+		g.on("GET "+prAPI, seq(pr(sha), pr("bbbb")))
+		g.on("POST "+prAPI+"/reviews", reply(422, `{"message":"Unprocessable Entity"}`))
+		err := g.Approve(ctx, ref, sha)
+		if !errors.Is(err, forge.ErrSHAMismatch) || errors.Is(err, forge.ErrRefused) {
+			t.Errorf("err = %v", err)
+		}
+	})
 	// Which answers to the review POST count as a refusal by GitHub.
 	for status, refused := range map[int]bool{401: true, 403: true, 404: true, 500: false} {
 		g := newGH(t)

@@ -74,13 +74,13 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 		})}
 	e.steward(look(map[string]any{"move": "fix", "summary": "fixed", "commit_message": "Fix it"},
 		func(task runner.Task) {
-			if ap := readWork(t, task, "approver.json"); ap["verdict"] != "reject" || len(ap["reasons"].([]any)) != 1 {
-				t.Errorf("approver.json = %v", ap)
+			if ap := readWork(t, task, "approve.json"); ap["approver_verdict"] != "reject" || ap["approved"] != false || len(ap["reasons"].([]any)) != 1 {
+				t.Errorf("approve.json = %v", ap)
 			}
 			write(t, filepath.Join(task.Dir, "repo", "src/a.txt"), "one\ntwo\nthree\n")
 		}))
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{look(
-		map[string]any{"verdict": "reject", "reasons": []string{"src/a.txt:2 is wrong"}, "fixable": true},
+		map[string]any{"verdict": "reject", "reasons": []string{"src/a.txt:2 is wrong"}},
 		func(task runner.Task) {
 			if rev := readWork(t, task, "review.json"); rev["summary"] != "one issue" || len(rev["findings"].([]any)) != 1 {
 				t.Errorf("review.json = %v", rev)
@@ -98,7 +98,7 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 	want := map[runner.Role][]string{
 		runner.RoleReviewer: first,
 		runner.RoleApprover: append(slices.Clone(first), "review.json", "spend.json"),
-		runner.RoleSteward:  append(slices.Clone(first), "review.json", "spend.json", "approver.json"),
+		runner.RoleSteward:  append(slices.Clone(first), "review.json", "spend.json", "approve.json"),
 	}
 	for role, files := range want {
 		slices.Sort(files)

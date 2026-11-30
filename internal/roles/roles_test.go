@@ -67,10 +67,9 @@ func TestValidate(t *testing.T) {
 				`{"move":"escalate","summary":"s"}`, `{"move":"escalate","summary":"","commit_message":""}`,
 				`{"move":"escalate","summary":"s","commit_message":"","x":1}`}},
 		{runner.RoleApprover,
-			[]string{`{"verdict":"approve","reasons":["checked"],"fixable":false}`, `{"verdict":"reject","reasons":["a.go:3 wrong"],"fixable":true}`},
-			[]string{`{"verdict":"approve","reasons":["x"]}`, `{"verdict":"lgtm","reasons":["x"],"fixable":false}`,
-				`{"verdict":"reject","reasons":[],"fixable":true}`, `{"verdict":"reject","reasons":["x"],"fixable":"yes"}`,
-				`{"verdict":"reject","reasons":["x"],"fixable":true,"note":""}`}},
+			[]string{`{"verdict":"approve","reasons":["checked"]}`, `{"verdict":"reject","reasons":["a.go:3 wrong"]}`, `{"verdict":"escalate","reasons":["a product decision"]}`},
+			[]string{`{"verdict":"approve"}`, `{"verdict":"lgtm","reasons":["x"]}`,
+				`{"verdict":"reject","reasons":[]}`, `{"verdict":"reject","reasons":["x"],"fixable":true}`}},
 	}
 	for _, c := range cases {
 		for _, v := range c.valid {

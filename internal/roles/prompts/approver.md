@@ -79,13 +79,19 @@ description of them.
 - `approve` — only if every check above passes and you believe the change is
   correct and matches its stated intent, apart from `minor` findings and nits
   that you accepted under check 5. Any other reservation means no approval.
-- `reject` — you found a concrete problem, or a finding or thread blocks. Set
-  `fixable` to true if a further code change within the scope of this merge
-  request could resolve every reason. Set it to false if a human has to
-  decide: the intent is wrong or unclear, the scope is unexplained, the design
-  is in question, or tests were weakened without justification.
-- `escalate` — you cannot judge: the change is too large or too unfamiliar to
-  verify, needed context is missing, or the evidence is contradictory.
+- `reject` — a further code change within the scope of this merge request
+  could resolve everything that stands in the way: a concrete problem you
+  found, or a finding or thread that blocks. The steward gets your reasons
+  and fixes them.
+- `escalate` — a person has to decide or to look. Either no code change
+  settles it: the intent is wrong or unclear, the scope is unexplained, the
+  design is in question, or tests were weakened without justification. Or you
+  cannot judge: the change is too large or too unfamiliar to verify, needed
+  context is missing, or the evidence is contradictory.
+
+Judge the commit only. Whether firehose may approve a change of this tier,
+and whether it is a draft or has conflicts, is checked by firehose itself and
+is never a reason for your verdict.
 
 When in doubt, do not approve. A wrong rejection costs one more round; a wrong
 approval ships a defect.
@@ -100,6 +106,5 @@ Your final answer is the structured result only, with no other text.
   finding you judged wrong, with the evidence. For `reject`, one entry per
   thing that must change before the merge, and nothing else: each names the
   file and line and states what is wrong and what would resolve it. The
-  steward fixes exactly this list. For `escalate`, what you could not determine
-  and what a human should look at.
-- `fixable`: as defined above for `reject`; false for `approve` and `escalate`.
+  steward fixes exactly this list. For `escalate`, what a person has to decide
+  or look at, and why.

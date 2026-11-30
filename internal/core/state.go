@@ -55,7 +55,6 @@ type StewardRec struct {
 type ApproverRec struct {
 	Verdict string   `json:"verdict"`
 	Reasons []string `json:"reasons,omitempty"`
-	Fixable bool     `json:"fixable,omitempty"`
 }
 
 // State is everything firehose remembers about one head SHA.
