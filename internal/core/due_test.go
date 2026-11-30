@@ -111,9 +111,10 @@ func TestCheckFollowsCI(t *testing.T) {
 	e.wantDue("CI changed from red to green")
 }
 
-// A run that ended before it looked at CI does not depend on CI.
-func TestCheckIgnoresCIWhenTheRunNeverLookedAtIt(t *testing.T) {
+// A run that ended while CI was still running does not depend on its result.
+func TestCheckIgnoresCIWhenTheRunEndedBeforeItFinished(t *testing.T) {
 	e := newEnv(t, nil)
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "9"}}
 	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"nonsense": true}}}
 	out, err := e.run()
 	if err != nil || out.Result != Escalated {

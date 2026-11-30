@@ -123,7 +123,7 @@ func newEnv(t *testing.T, edit func(dir string)) *env {
 		Workspace: &workspace.Manager{StateDir: op.StateDir}, Operator: op,
 		Events: events.New(e.log, events.Verbose), Scrubber: secrets.NewScrubber("glpat-SUPERSECRETTOKEN"),
 		CommitName: "firehose", CommitEmail: "bot@forge.test", ForgeHost: "forge.test",
-		PollInterval: time.Millisecond, NoneGrace: time.Nanosecond,
+		PollInterval: time.Millisecond,
 	}
 	return e
 }
@@ -560,6 +560,24 @@ func TestSupersededWhileWaitingForCI(t *testing.T) {
 	}
 }
 
+// The wait reads the merge request each time, so it ends for everything that
+// ends a run, not only for a push.
+func TestSwitchedOffWhileWaitingForCI(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
+	e.forge.OnCIStatus = func(n int) {
+		if n == 3 {
+			e.forge.Change.Labels = []string{"firehose:off"}
+		}
+	}
+	if out := e.mustRun(Skipped); !strings.Contains(out.Reason, "enabled_when is false") {
+		t.Fatalf("reason = %q", out.Reason)
+	}
+	if e.calls(runner.RoleApprover)+e.calls(runner.RoleSteward) != 0 {
+		t.Fatal("an agent ran after firehose was switched off")
+	}
+}
+
 func TestApproveRefusedWhenHeadMovesAtTheLastMoment(t *testing.T) {
 	e := newEnv(t, nil)
 	e.runner.Script[runner.RoleApprover] = []fakerunner.Response{{
@@ -754,6 +772,7 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 		{"closed", func(e *env) { e.forge.Change.State = forge.StateClosed }, Skipped, 0, "merge request is closed"},
 		{"merged", func(e *env) { e.forge.Change.State = forge.StateMerged }, Skipped, 0, "merge request is merged"},
 		{"no-merge label", func(e *env) { e.forge.Change.Labels = []string{"firehose:no-merge"} }, Approved, 1, ""},
+		{"CI failed", func(e *env) { e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRed, PipelineID: "2"}} }, Escalated, 0, "CI failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -82,8 +82,7 @@ type Deps struct {
 	CommitEmail  string
 	ForgeHost    string        // never allowed on the steward's network allowlist
 	DenyRead     []string      // absolute paths the steward must not read
-	PollInterval time.Duration // CI polling; default 10s
-	NoneGrace    time.Duration // how long to wait for a pipeline to appear; default 30s
+	PollInterval time.Duration // time between reads while waiting for CI; default 30s
 	AgentTimeout time.Duration // per agent call; default 30m
 	KeepRun      bool          // keep the run directory even on success
 	LogDir       string        // where agent transcripts go; the run directory's logs/ when empty
@@ -96,7 +95,6 @@ type iteration struct {
 	ctx     context.Context
 	ref     forge.ChangeRef
 	observe bool // nothing is pushed, approved or merged
-	started time.Time
 
 	head   string // the commit this iteration is for
 	self   string // the account firehose acts as

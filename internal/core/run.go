@@ -20,7 +20,7 @@ import (
 // request in one place.
 func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (Outcome, error) {
 	if d.PollInterval == 0 {
-		d.PollInterval = 10 * time.Second
+		d.PollInterval = 30 * time.Second
 	}
 	if d.AgentTimeout == 0 {
 		d.AgentTimeout = 30 * time.Minute
@@ -32,7 +32,7 @@ func Run(ctx context.Context, d Deps, ref forge.ChangeRef) (Outcome, error) {
 	if d.DryRun {
 		d.Forge = readOnlyForge{d.Forge}
 	}
-	it := &iteration{Deps: d, ctx: ctx, ref: ref, observe: d.DryRun || d.Operator.ObserveMode(), started: time.Now()}
+	it := &iteration{Deps: d, ctx: ctx, ref: ref, observe: d.DryRun || d.Operator.ObserveMode()}
 
 	unlock, err := d.Workspace.LockMR(ref.Project, ref.IID)
 	if err != nil {

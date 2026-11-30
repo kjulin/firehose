@@ -114,21 +114,18 @@ func (it *iteration) cannotPush(mr mrRec, used int) []string {
 // checked. That ends the iteration; the next one is for the new commit.
 func (it *iteration) push() *end {
 	ctx, ev := it.ctx, it.Events
-	var mr mrRec
 	var pol policyRec
 	var rec stewardRec
-	for name, v := range map[string]any{fileMR: &mr, filePolicy: &pol, fileSteward: &rec} {
+	for name, v := range map[string]any{filePolicy: &pol, fileSteward: &rec} {
 		if err := it.work.must(name, v); err != nil {
 			return it.fail(err)
 		}
 	}
 	// The approver and the steward took time. What a person switched off
 	// meanwhile holds for the push.
-	if !it.observe {
-		var e *end
-		if mr, e = it.liveRec(); e != nil {
-			return e
-		}
+	mr, _, e := it.live()
+	if e != nil {
+		return e
 	}
 	changed, used := rec.Changed, pol.FixRoundsUsed
 	if len(changed) == 0 {
