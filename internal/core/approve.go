@@ -171,46 +171,21 @@ func (it *iteration) eligibility(mr mrRec, cl classifyRec, ci ciRec, comments []
 // approveAndMerge stamps the approval and merges when the tier allows it.
 //
 // The steward and the approver may have run for a long time since the merge
-// request was last read. So immediately before, it is read again and the gate
-// is applied to what is there now: a person who switched firehose off, opened
-// a thread or made the merge request a draft in the meantime stops it. The
+// request was last read. So immediately before, it is read again and the same
+// gate is applied to what is there now: a person who switched firehose off,
+// opened a thread or made the merge request a draft in the meantime stops it,
+// and so does CI that has since failed. The
 // forge is given the expected SHA so that it refuses if someone pushes after
 // that.
 func (it *iteration) approveAndMerge() *end {
 	ctx, ev := it.ctx, it.Events
-	var cl classifyRec
-	var ci ciRec
-	if err := it.work.must(fileClassify, &cl); err != nil {
-		return it.fail(err)
-	}
-	if err := it.work.must(fileCI, &ci); err != nil {
-		return it.fail(err)
-	}
-	_, mergeCeil := config.EffectiveCeilings(it.policy, it.Operator)
-	withinMerge := it.policy.WithinCeiling(cl.Tier, mergeCeil)
-
-	if it.observe {
-		var mr mrRec
-		if err := it.work.must(fileMR, &mr); err != nil {
-			return it.fail(err)
-		}
-		if !mr.SwitchedOff.NoMerge && withinMerge {
-			return &end{result: Merged}
-		}
-		return &end{result: Approved}
-	}
-
-	mr, e := it.liveRec()
+	mr, _, e := it.live()
 	if e != nil {
 		return e
 	}
-	comments, err := it.Forge.ListComments(ctx, it.ref)
-	if err != nil {
-		return it.fail(err)
-	}
-	g, err := it.eligibility(mr, cl, ci, comments)
-	if err != nil {
-		return it.fail(err)
+	g, e := it.gate()
+	if e != nil {
+		return e
 	}
 	hard := g.blocked()
 	if g.aboveCeiling {
@@ -219,7 +194,14 @@ func (it *iteration) approveAndMerge() *end {
 	if len(hard) > 0 {
 		return it.needsPerson("not approved, the merge request changed while firehose ran: " + strings.Join(hard, "; "))
 	}
-	merge := !mr.SwitchedOff.NoMerge && withinMerge
+	_, mergeCeil := config.EffectiveCeilings(it.policy, it.Operator)
+	merge := !mr.SwitchedOff.NoMerge && it.policy.WithinCeiling(g.tier, mergeCeil)
+	if it.observe {
+		if merge {
+			return &end{result: Merged}
+		}
+		return &end{result: Approved}
+	}
 
 	if err := it.Forge.Approve(ctx, it.ref, it.head); err != nil {
 		switch {
@@ -239,12 +221,12 @@ func (it *iteration) approveAndMerge() *end {
 	}
 	ev.Infof("approve", "approved %s as %s", short(it.head), it.self)
 	if !merge {
-		ev.Infof("merge", "not merging: tier %s is above the merge ceiling (%s)", cl.Tier, orDefault(mergeCeil, "none"))
+		ev.Infof("merge", "not merging: tier %s is above the merge ceiling (%s)", g.tier, orDefault(mergeCeil, "none"))
 		return &end{result: Approved}
 	}
 	switch err := it.Forge.Merge(ctx, it.ref, it.head); {
 	case err == nil:
-		ev.Infof("merge", "merged %s (tier %s within merge ceiling %s)", short(it.head), cl.Tier, mergeCeil)
+		ev.Infof("merge", "merged %s (tier %s within merge ceiling %s)", short(it.head), g.tier, mergeCeil)
 		return &end{result: Merged}
 	case errors.Is(err, forge.ErrSHAMismatch):
 		// The approval is already on the merge request and cannot be

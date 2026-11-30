@@ -18,8 +18,8 @@ import (
 // What it saw is in two parts. Input is a hash of the merge request as people
 // control it: the head commit, title and description, target branch, labels,
 // draft and conflict state, and every comment that firehose did not write
-// itself. CI is the state of CI the run ended with, empty when the run ended
-// before it looked at CI.
+// itself. CI is the result of CI the run ended with, empty when the run ended
+// while CI was still running.
 //
 // Not part of it, on purpose: the target branch moving. Every merge would
 // make an iteration due on every other open merge request.

@@ -94,11 +94,11 @@ func TestStagesPassResultsOnThroughTheWorkDirectory(t *testing.T) {
 		})}
 	e.mustRun(Pushed)
 
-	first := []string{"classify.json", "comments.json", "diff.patch", "mr.json", "policy.json"}
+	first := []string{"ci.json", "classify.json", "comments.json", "diff.patch", "mr.json", "policy.json"}
 	want := map[runner.Role][]string{
 		runner.RoleReviewer: first,
-		runner.RoleApprover: append(slices.Clone(first), "ci.json", "review.json", "spend.json"),
-		runner.RoleSteward:  append(slices.Clone(first), "ci.json", "review.json", "spend.json", "approver.json"),
+		runner.RoleApprover: append(slices.Clone(first), "review.json", "spend.json"),
+		runner.RoleSteward:  append(slices.Clone(first), "review.json", "spend.json", "approver.json"),
 	}
 	for role, files := range want {
 		slices.Sort(files)

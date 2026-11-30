@@ -98,10 +98,14 @@ func (it *iteration) record(out Outcome) error {
 	if err := it.work.must(fileComments, &recs); err != nil {
 		return err
 	}
-	if _, err := it.work.get(fileCI, &ci); err != nil {
+	if err := it.work.must(fileCI, &ci); err != nil {
 		return err
 	}
-	st.Input, st.CI = input(mr.change(), forgeComments(recs), it.self), ci.State
+	st.Input = input(mr.change(), forgeComments(recs), it.self)
+	// A run that ended while CI was still running did not depend on its result.
+	if ci.State != string(forge.CIRunning) {
+		st.CI = ci.State
+	}
 	return it.save(st)
 }
 
