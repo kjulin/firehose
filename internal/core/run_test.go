@@ -396,6 +396,10 @@ func TestStewardFixIsCommittedAndPushed(t *testing.T) {
 	if e.calls(runner.RoleApprover) != 1 || len(e.forge.Approved) != 0 {
 		t.Fatal("the approver must run once, before the fix, and approve nothing")
 	}
+	// The status of the old commit names the commit that was pushed.
+	if st := loadStates(e.forge.Comments, e.forge.SelfName)[e.head]; st == nil || st.Steward == nil || st.Steward.Pushed != out.NewSHA {
+		t.Fatalf("state = %+v, want the pushed commit recorded", st)
+	}
 }
 
 func TestStewardFixOutsideAllowedPathsIsRefused(t *testing.T) {

@@ -11,17 +11,15 @@ import (
 	"github.com/kjulin/firehose/internal/workspace"
 )
 
-const (
-	moveFix      = "fix"
-	moveEscalate = "escalate"
-)
+const moveEscalate = "escalate"
 
-// steward runs when the commit is not approved: CI failed, a person left a
+// fix runs when the commit is not approved: CI failed, a person left a
 // thread open, or the approver rejected it. For an approved commit it does
-// nothing. The steward agent either fixes what stands in the way, and
-// firehose pushes the fix, or says what it needs from a person; both end the
-// iteration. It is not asked when firehose could not push a fix anyway.
-func (it *iteration) steward() *end {
+// nothing. Otherwise it ends the iteration: the steward agent fixes what
+// stands in the way and firehose pushes the fix, or the merge request goes
+// to a person. The steward is not asked when firehose could not push a fix
+// anyway.
+func (it *iteration) fix() *end {
 	ctx, ev := it.ctx, it.Events
 	var mr mrRec
 	var pol policyRec
@@ -60,26 +58,20 @@ func (it *iteration) steward() *end {
 	if err != nil {
 		return it.fail(err)
 	}
-	rec := stewardRec{Move: answer.Move, Summary: answer.Summary, CommitMessage: answer.CommitMessage, Changed: orEmpty(changed)}
-	if err := it.work.put(fileSteward, rec); err != nil {
+	rec := fixRec{Move: answer.Move, Summary: strings.TrimSpace(answer.Summary), CommitMessage: strings.TrimSpace(answer.CommitMessage), Changed: orEmpty(changed)}
+	if err := it.work.put(fileFix, rec); err != nil {
 		return it.fail(err)
 	}
 	ev.Infof("steward", "move: %s%s", rec.Move, filesNote(changed))
-	if rec.Summary != "" {
-		ev.Infof("steward", "%s", strings.TrimSpace(rec.Summary))
-	}
+	ev.Infof("steward", "%s", rec.Summary)
 	if it.DryRun && len(changed) > 0 {
 		ev.Infof("steward", "changed: %s", strings.Join(changed, ", "))
 	}
 
-	switch rec.Move {
-	case moveFix:
-		return it.push()
-	case moveEscalate:
-		return it.needsPerson("steward: " + orDefault(strings.TrimSpace(rec.Summary), "no reason given"))
-	default:
-		return it.needsPerson(fmt.Sprintf("steward returned an unknown move %q", rec.Move))
+	if rec.Move == moveEscalate {
+		return it.needsPerson("steward: " + rec.Summary)
 	}
+	return it.push(rec, pol.FixRoundsUsed)
 }
 
 // cannotPush lists what forbids any steward fix on this merge request,
@@ -98,25 +90,18 @@ func (it *iteration) cannotPush(mr mrRec, used int) []string {
 	return out
 }
 
-// push validates the steward's fix and, outside observe mode, commits and
+// push checks the steward's fix and, outside observe mode, commits and
 // pushes it. The agent never commits: firehose commits exactly the paths it
-// checked. That ends the iteration; the next one is for the new commit.
-func (it *iteration) push() *end {
+// checked. The next iteration is for the new commit.
+func (it *iteration) push(rec fixRec, used int) *end {
 	ctx, ev := it.ctx, it.Events
-	var pol policyRec
-	var rec stewardRec
-	for name, v := range map[string]any{filePolicy: &pol, fileSteward: &rec} {
-		if err := it.work.must(name, v); err != nil {
-			return it.fail(err)
-		}
-	}
 	// The approver and the steward took time. What a person switched off
 	// meanwhile holds for the push.
 	mr, _, e := it.live()
 	if e != nil {
 		return e
 	}
-	changed, used := rec.Changed, pol.FixRoundsUsed
+	changed := rec.Changed
 	if len(changed) == 0 {
 		return it.needsPerson("steward chose to fix but changed no files")
 	}
@@ -128,11 +113,7 @@ func (it *iteration) push() *end {
 	if err := it.Scrubber.CheckFiles(it.run.Worktree, changed); err != nil {
 		blocked = append(blocked, err.Error())
 	}
-	msg := strings.TrimSpace(rec.CommitMessage)
-	if msg == "" {
-		msg = "Apply firehose steward fixes"
-	}
-	msg += fmt.Sprintf("\n\n%s: round %d\n", stewardTrailer, used+1)
+	msg := fmt.Sprintf("%s\n\n%s: round %d\n", rec.CommitMessage, stewardTrailer, used+1)
 	if err := it.Scrubber.Check("commit message", []byte(msg)); err != nil {
 		blocked = append(blocked, err.Error())
 	}
@@ -157,10 +138,6 @@ func (it *iteration) push() *end {
 		return it.fail(err)
 	}
 	ev.Infof("push", "%s pushed to %s", short(newSHA), mr.SourceBranch)
-	rec.Pushed = newSHA
-	if err := it.work.put(fileSteward, rec); err != nil {
-		return it.fail(err)
-	}
 	return &end{result: Pushed, newSHA: newSHA, reason: "run again for " + short(newSHA)}
 }
 

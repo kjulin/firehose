@@ -36,7 +36,7 @@ const (
 	filePolicy   = "policy.json"   // prepare: what the policy allows on this merge request
 	fileReview   = "review.json"   // review: summary and findings
 	fileCI       = "ci.json"       // ci: state and failed jobs
-	fileSteward  = "steward.json"  // steward: its move and its account of it
+	fileFix      = "fix.json"      // fix: the steward's move and its account of it
 	fileApprove  = "approve.json"  // approve: whether the commit is approved, and why
 	fileSpend    = "spend.json"    // every agent call: what this run has cost
 )
