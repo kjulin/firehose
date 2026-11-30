@@ -123,7 +123,7 @@ func (it *iteration) state() (*State, error) {
 	var cl classifyRec
 	var rev reviewRec
 	var stw stewardRec
-	var apr approverRec
+	var apr approveRec
 	var spend spendRec
 	if ok, err := it.work.get(fileClassify, &cl); err != nil {
 		return nil, err
@@ -140,10 +140,10 @@ func (it *iteration) state() (*State, error) {
 	} else if ok {
 		st.Steward = &StewardRec{Move: stw.Move, Summary: stw.Summary, Pushed: stw.Pushed}
 	}
-	if ok, err := it.work.get(fileApprover, &apr); err != nil {
+	if ok, err := it.work.get(fileApprove, &apr); err != nil {
 		return nil, err
-	} else if ok {
-		st.Approver = &ApproverRec{Verdict: apr.Verdict, Reasons: apr.Reasons, Fixable: apr.Fixable}
+	} else if ok && apr.Verdict != "" {
+		st.Approver = &ApproverRec{Verdict: apr.Verdict, Reasons: apr.Reasons}
 	}
 	if _, err := it.work.get(fileSpend, &spend); err != nil {
 		return nil, err

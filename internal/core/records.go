@@ -158,12 +158,13 @@ type stewardRec struct {
 	Pushed        string   `json:"pushed,omitempty"` // the commit firehose made of a fix
 }
 
-// approverRec is the approver's verdict on the commit.
-type approverRec struct {
-	Verdict  string   `json:"verdict"` // approve | reject | escalate
-	Reasons  []string `json:"reasons"`
-	Fixable  bool     `json:"fixable"`
-	Advisory bool     `json:"advisory,omitempty"` // an approval would not count: only a person can approve this
+// approveRec is whether the commit is approved, and why. Approved means
+// that firehose's approval is on the merge request, or would be in observe
+// mode.
+type approveRec struct {
+	Approved bool     `json:"approved"`
+	Verdict  string   `json:"approver_verdict,omitempty"` // approve | reject | escalate; empty when the approver was not asked
+	Reasons  []string `json:"reasons"`                    // the approver's, or what kept firehose from asking it
 }
 
 type spendRec struct {

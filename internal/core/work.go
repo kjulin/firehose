@@ -37,7 +37,7 @@ const (
 	fileReview   = "review.json"   // review: summary and findings
 	fileCI       = "ci.json"       // ci: state and failed jobs
 	fileSteward  = "steward.json"  // steward: its move and its account of it
-	fileApprover = "approver.json" // approver: its verdict and reasons
+	fileApprove  = "approve.json"  // approve: whether the commit is approved, and why
 	fileSpend    = "spend.json"    // every agent call: what this run has cost
 )
 

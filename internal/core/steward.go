@@ -16,26 +16,31 @@ const (
 	moveEscalate = "escalate"
 )
 
-// steward runs when the commit is not ready to merge: CI failed, a person
-// left a thread open, or the approver rejected it. The steward agent either
-// fixes that, and firehose pushes the fix, or says what it needs from a
-// person. It is not asked when firehose could not push a fix anyway.
+// steward runs when the commit is not approved: CI failed, a person left a
+// thread open, or the approver rejected it. For an approved commit it does
+// nothing. The steward agent either fixes what stands in the way, and
+// firehose pushes the fix, or says what it needs from a person; both end the
+// iteration. It is not asked when firehose could not push a fix anyway.
 func (it *iteration) steward() *end {
 	ctx, ev := it.ctx, it.Events
 	var mr mrRec
 	var pol policyRec
-	for name, v := range map[string]any{fileMR: &mr, filePolicy: &pol} {
+	var apr approveRec
+	for name, v := range map[string]any{fileMR: &mr, filePolicy: &pol, fileApprove: &apr} {
 		if err := it.work.must(name, v); err != nil {
 			return it.fail(err)
 		}
 	}
+	if apr.Approved {
+		return nil
+	}
 	if cannot := it.cannotPush(mr, pol.FixRoundsUsed); len(cannot) > 0 {
-		why, e := it.notReady()
-		if e != nil {
-			return e
+		why := "not ready to merge: "
+		if apr.Verdict == verdictReject {
+			why = "approver rejected: "
 		}
 		ev.Infof("gate", "steward not asked: %s", strings.Join(cannot, "; "))
-		return it.needsPerson(why + "; no fix by the steward: " + strings.Join(cannot, "; "))
+		return it.needsPerson(why + strings.Join(apr.Reasons, "; ") + "; no fix by the steward: " + strings.Join(cannot, "; "))
 	}
 
 	ev.Infof("steward", "started (%d of %d fix rounds used)", pol.FixRoundsUsed, pol.FixRoundsMax)
@@ -75,22 +80,6 @@ func (it *iteration) steward() *end {
 	default:
 		return it.needsPerson(fmt.Sprintf("steward returned an unknown move %q", rec.Move))
 	}
-}
-
-// notReady says in one line why the commit is not ready to merge: the
-// approver's rejection, or what the gate found.
-func (it *iteration) notReady() (string, *end) {
-	var apr approverRec
-	if ok, err := it.work.get(fileApprover, &apr); err != nil {
-		return "", it.fail(err)
-	} else if ok {
-		return "approver rejected: " + strings.Join(apr.Reasons, "; "), nil
-	}
-	g, e := it.gate()
-	if e != nil {
-		return "", e
-	}
-	return "not ready to merge: " + strings.Join(g.work, "; "), nil
 }
 
 // cannotPush lists what forbids any steward fix on this merge request,

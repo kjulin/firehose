@@ -41,11 +41,10 @@ type StewardResult struct {
 }
 
 // ApproverResult is the approver's answer. Verdict is approve, reject or
-// escalate; Fixable only matters for reject.
+// escalate.
 type ApproverResult struct {
 	Verdict string   `json:"verdict"`
 	Reasons []string `json:"reasons"`
-	Fixable bool     `json:"fixable"`
 }
 
 func known(role runner.Role) bool {
