@@ -20,7 +20,7 @@ The `firehose` binary is the source of truth. If anything here disagrees with `f
 
 ## Ground rules
 
-- Start strict. The first policy should approve only the lowest tier and merge nothing. Loosen later, from evidence.
+- Start strict. The first policy should use the conservative bootstrap (step 2): approve only the lowest tier and merge nothing. Loosen later, from evidence.
 - Do not guess what is risky in this repository. Read it, propose, and let the user decide tiers and ceilings; those are their risk decisions, not yours.
 - Never run `firehose run` without `--dry-run` unless the user asks for a real run. A real run posts comments other people see.
 - Never print, log or commit the forge token.
@@ -34,22 +34,39 @@ Find out, by reading rather than asking where you can:
 
 - Where database migrations live.
 - Where CI definitions live (`.gitlab-ci.yml` or `.github/workflows`, and anything they include). If they are outside the default `ci_files` globs, set `ci_files`.
-- Which paths are sensitive: authentication, authorisation, payments, billing, secrets, infrastructure and deployment, public API contracts, data deletion.
+- Which paths a person must always decide on: authentication, authorisation, payments, billing, secrets, infrastructure and deployment, data deletion. These become the `critical` tier.
+- Which paths firehose must never merge on its own: database migrations, public API contracts. These become the `high` tier.
 - Which paths are low risk: docs, tests, translations, generated files.
 - What typical merge requests look like: `git log --stat -30` on the default branch shows sizes and hot paths.
 - Existing review rules: `CODEOWNERS`, contribution docs, merge request templates.
 
 ### 2. Agree the decisions with the user
 
-Ask only what the repository cannot tell you. Offer a recommendation with each question.
+Two decisions shape the policy. Ask for both.
 
-1. Which merge requests should firehose act on? Recommend opting in with a label (`enabled_when: 'labels.exists(l, l == "firehose")'`) while trying it out.
-2. Which areas are high risk, and is your list from step 1 right?
-3. Up to which tier may firehose approve? Recommend the lowest tier only.
-4. May it also merge? Recommend no at first (`max_merge_tier: ""`).
-5. May the steward push fixes, and which paths are off limits to it?
-6. Who is mentioned on escalation? Default is the author.
-7. Spending limits per agent call and per merge request.
+**The risk paths.** Show the two lists from step 1 and let the user correct them:
+
+- `critical`: a person always decides. No bootstrap approves this tier.
+- `high`: firehose never merges it. Only the aggressive bootstrap approves it.
+
+Of the rest, everything that is not documentation or tests is `medium`; documentation and tests are `low`.
+
+**The bootstrap.** How much firehose does on its own is three numbers. Offer these mixes:
+
+| Bootstrap | Fix rounds (`max_edit_rounds`) | Approves up to (`max_approve_tier`) | Merges up to (`max_merge_tier`) |
+|---|---|---|---|
+| Conservative | 1 | `low` | never (`""`) |
+| Balanced | 2 | `medium` | `low` |
+| Aggressive | 3 | `high` | `medium` |
+
+Recommend conservative for a first policy. Use the same names when the user later wants firehose to do more or less: moving between bootstraps changes these three values and nothing else.
+
+The rest has defaults. State them, and change one only if the user wants to:
+
+- Which merge requests firehose acts on: those with the `firehose` label (`enabled_when: 'labels.exists(l, l == "firehose")'`).
+- Who is mentioned when a person is needed: the author.
+- Spending limits: 5 USD per agent call, 25 USD per run.
+- Paths the steward may not edit: database migrations (denied in the starter), plus the policy and CI definitions, which it can never edit. Set `agents.steward.paths` if the user names more.
 
 ### 3. Write the policy
 
@@ -92,7 +109,7 @@ classifier:
   migrations: ['migrations/**']        # globs behind diff.migrations_changed
   rules:
     - id: auth                         # unique
-      tier: high                       # one of tiers
+      tier: critical                   # one of tiers
       when: 'files.exists(f, glob(f, "src/auth/**"))'   # CEL, must return a bool
       reason: "Touches authentication"
     - { id: default, tier: low, when: 'true' }
@@ -102,7 +119,7 @@ agents:
   default:  { runner: claude-code }    # also: model, effort, prompt
   reviewer: { by_tier: { high: { effort: high } } }   # per-tier overrides, any role
   steward:
-    max_edit_rounds: 3                 # fix commits per merge request; 0 = never push
+    max_edit_rounds: 1                 # fix commits per merge request; 0 = never push; default 3
     paths:
       allow: ['src/**', 'tests/**']    # omit to allow everything not denied
       deny:  ['migrations/**']
@@ -156,7 +173,7 @@ labels: [firehose]
 author: someone
 target_branch: main
 expect:
-  tier: high
+  tier: critical
   fired: [auth, default]                           # optional: rule ids that must fire
 ```
 
@@ -189,7 +206,7 @@ Going live, in order:
 
 1. **Observe mode** (the default): firehose posts its classification, review and verdicts, but never pushes, approves or merges. Let it run on real merge requests for a while.
 2. **Live**: set `observe: false`. For real approvals firehose needs its own identity: on GitLab a project or group access token with the `api` scope and at least Developer role, on GitHub a separate account whose token can write pull requests, contents and issues and read checks. A personal token cannot approve its own merge requests and blurs the audit trail.
-3. Raise `max_approve_tier` and `max_merge_tier` one tier at a time, in the policy and, if set, in the operator limits.
+3. Move up one bootstrap at a time (step 2), in the policy and, if set, in the operator limits.
 
 ## Controlling a single merge request
 
