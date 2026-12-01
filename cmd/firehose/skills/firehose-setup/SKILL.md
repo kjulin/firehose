@@ -131,7 +131,9 @@ The user needs the team's agreement for this, and three things only they can pro
 2. **A credential for Claude Code**: an Anthropic API key, which can carry a spending limit and is not tied to a person, or a subscription token from `claude setup-token`, which counts against that person's limits.
 3. **A place to run.**
 
-**On GitHub: a workflow.** Read https://github.com/kjulin/firehose/blob/main/docs/github-actions.md and the workflow it links to, and write `.github/workflows/firehose.yml` for this repository from it. Keep these properties, and explain each to the user:
+**On GitHub: a workflow.** If the repository is public, tell the user this first: from 2 December 2026 GitHub blocks `pull_request_target` there unless an Actions policy allows it. They add one in the repository's settings under Actions, Policies, allowing the event for the firehose workflow file. Without it the workflow never runs.
+
+Read https://github.com/kjulin/firehose/blob/main/docs/github-actions.md and the workflow it links to, and write `.github/workflows/firehose.yml` for this repository from it. Keep these properties, and explain each to the user:
 
 - The trigger is `pull_request_target`, never `pull_request`: the job holds both secrets, and the workflow must come from the default branch, not from the pull request.
 - The job installs a released firehose with `install.sh` and a fixed `FIREHOSE_VERSION`, which is a release tag: `v` plus the version `firehose --version` shows here (`0.1.0` gives `v0.1.0`). A `dev` build has no release to pin, so ask the user for a tag. and Claude Code at a fixed version. It never checks out or builds the pull request's code.
@@ -139,8 +141,6 @@ The user needs the team's agreement for this, and three things only they can pro
 - Exit codes 10 and 20 count as success. The workflow has exactly one job. Runs are never cancelled.
 - Actions are pinned to a commit.
 - Copy these from the reference workflow unchanged: the two cache steps that keep firehose's run log between jobs together with `cache-mode: write` on the job (without them every event is a full run), no other cache in the job, `--force` when the job is run again, the `on:` block with the `opened`, `synchronize` and `labeled` types and its `if:` filter (label opt-in needs `labeled`; fork pull requests are skipped), `permissions: contents: read`, a concurrency group per pull request, the install of `bubblewrap` and `socat` and the AppArmor sysctl the steward's sandbox needs, and the unsetting of empty credential variables before `firehose run`.
-
-If the repository is public, tell the user before anything else: from 2 December 2026 GitHub blocks `pull_request_target` there unless an Actions policy allows it. They add one in the repository's settings under Actions, Policies, allowing the event for the firehose workflow file. Without it the workflow never runs.
 
 Open a merge request with the workflow. It is a change to CI, so firehose itself will give it the top tier, and a person merges it. The secrets are `FIREHOSE_GITHUB_TOKEN` and `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`; the user adds them in the repository's settings, or with `gh secret set <NAME>` in their own terminal.
 
