@@ -115,10 +115,6 @@ func Check(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool
 		d.Due, d.Why = true, "the last run on "+short(cr.HeadSHA)+" did not finish"
 	case st.Observe && !observe:
 		d.Due, d.Why = true, "the last run only observed"
-	case st.Result == Superseded:
-		// Recorded for a commit that was no longer the head, without what the
-		// run saw. Run starts over when the commit is the head again.
-		d.Due, d.Why = true, short(cr.HeadSHA)+" is the head again"
 	case (st.Result == Approved || st.Result == Merged) && !st.Observe:
 		// Firehose is done with such a commit. Run would run again in full
 		// if asked; that it is not asked is decided here.

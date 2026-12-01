@@ -91,21 +91,6 @@ func TestStatusCommentStates(t *testing.T) {
 	}
 }
 
-func TestSupersededStatusIsFoldedWhole(t *testing.T) {
-	s := full()
-	s.Superseded = true
-	body := StatusComment(s)
-	if vis := visible(body); vis != "" {
-		t.Errorf("visible part of a superseded comment: %q", vis)
-	}
-	if !strings.HasPrefix(body, "<details><summary>Firehose · <code>abc12345</code> · superseded by a newer commit · ESCALATED</summary>") {
-		t.Errorf("summary line: %q", strings.SplitN(body, "\n", 2)[0])
-	}
-	if open, closed := strings.Count(body, "<details>"), strings.Count(body, "</details>"); open != closed {
-		t.Errorf("%d sections opened, %d closed", open, closed)
-	}
-}
-
 // Text from an agent cannot close a section and so move itself, or what
 // follows, into the visible part.
 func TestAgentTextCannotBreakOutOfASection(t *testing.T) {
