@@ -66,7 +66,7 @@ The rest has defaults. State them, and change one only if the user wants to:
 - Which merge requests firehose acts on: those with the `firehose` label (`enabled_when: 'labels.exists(l, l == "firehose")'`).
 - Who is mentioned when a person is needed: the author.
 - Spending limits: 5 USD per agent call, 25 USD per run.
-- Paths the steward may not edit: none beyond the policy and CI definitions, which it can never edit. Set `agents.steward.paths` if the user names some.
+- Paths the steward may not edit: database migrations (denied in the starter), plus the policy and CI definitions, which it can never edit. Set `agents.steward.paths` if the user names more.
 
 ### 3. Write the policy
 
@@ -109,7 +109,7 @@ classifier:
   migrations: ['migrations/**']        # globs behind diff.migrations_changed
   rules:
     - id: auth                         # unique
-      tier: high                       # one of tiers
+      tier: critical                   # one of tiers
       when: 'files.exists(f, glob(f, "src/auth/**"))'   # CEL, must return a bool
       reason: "Touches authentication"
     - { id: default, tier: low, when: 'true' }
@@ -119,7 +119,7 @@ agents:
   default:  { runner: claude-code }    # also: model, effort, prompt
   reviewer: { by_tier: { high: { effort: high } } }   # per-tier overrides, any role
   steward:
-    max_edit_rounds: 1                 # fix commits per merge request; 0 = never push
+    max_edit_rounds: 1                 # fix commits per merge request; 0 = never push; default 3
     paths:
       allow: ['src/**', 'tests/**']    # omit to allow everything not denied
       deny:  ['migrations/**']
@@ -173,7 +173,7 @@ labels: [firehose]
 author: someone
 target_branch: main
 expect:
-  tier: high
+  tier: critical
   fired: [auth, default]                           # optional: rule ids that must fire
 ```
 
