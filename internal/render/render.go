@@ -21,11 +21,10 @@ type Rule struct {
 
 // Status is what the status comment of one commit shows.
 type Status struct {
-	SHA        string // short form
-	Superseded bool   // a newer commit exists; the whole comment is folded
-	Result     string // empty while the iteration runs
-	Observe    bool   // Result is what would have happened
-	Reason     string // one line
+	SHA     string // short form
+	Result  string // empty while the iteration runs
+	Observe bool   // Result is what would have happened
+	Reason  string // one line
 
 	Tier        string
 	Rules       []Rule
@@ -54,11 +53,7 @@ func StatusComment(s Status) string {
 			state = "observe only, would be " + s.Result
 		}
 	}
-	if s.Superseded {
-		fmt.Fprintf(&b, "<details><summary>Firehose · <code>%s</code> · superseded by a newer commit · %s</summary>\n\n", s.SHA, state)
-	} else {
-		fmt.Fprintf(&b, "### Firehose · `%s` · %s\n\n", s.SHA, state)
-	}
+	fmt.Fprintf(&b, "### Firehose · `%s` · %s\n\n", s.SHA, state)
 	if s.Reason != "" {
 		b.WriteString(oneLine(s.Reason) + "\n\n")
 	}
@@ -102,9 +97,6 @@ func StatusComment(s Status) string {
 	}
 	if s.StewardMove != "" {
 		fold(&b, "Steward", s.StewardSummary)
-	}
-	if s.Superseded {
-		b.WriteString("</details>\n\n")
 	}
 	return b.String()
 }

@@ -104,8 +104,7 @@ type iteration struct {
 	run    *workspace.Run
 	work   *workdir // nil until prepare: before that the iteration leaves no record
 
-	agentRuns int  // agent calls so far, for transcript names
-	statusSet bool // a commit status was written, so the run must leave a final one
+	agentRuns int // agent calls so far, for transcript names
 
 	saidNotEnabled bool // a dry run said once that a real run would skip this
 }
@@ -118,11 +117,18 @@ type end struct {
 	detail string // the whole text, when there is more than the line; for a person
 	newSHA string // Pushed: the commit that was pushed
 
-	err     error  // the iteration failed
-	movedTo string // superseded: where the head went, if known
+	err error // the iteration failed
 }
 
-func (it *iteration) fail(err error) *end { return &end{err: err} }
+// fail ends an iteration with an error. The forge refuses a finding, an
+// approval or a merge for a commit that is no longer the head; that is the
+// same event as noticing it ourselves.
+func (it *iteration) fail(err error) *end {
+	if errors.Is(err, forge.ErrSHAMismatch) {
+		return it.superseded("", err)
+	}
+	return &end{err: err}
+}
 
 // skip ends an iteration that does not apply to the merge request.
 func (it *iteration) skip(reason string) *end { return &end{result: Skipped, reason: reason} }
@@ -133,38 +139,17 @@ func (it *iteration) needsPerson(reason string) *end {
 	return &end{result: Escalated, reason: headline(reason), detail: reason}
 }
 
-// errSuperseded marks an iteration whose commit is no longer the head. That
-// is a normal event, not a failure: close turns it into the Superseded result.
-var errSuperseded = errors.New("superseded: the merge request head changed")
-
+// superseded ends an iteration whose commit is no longer the head. That is a
+// normal event, not a failure. movedTo is where the head went, when known.
 func (it *iteration) superseded(movedTo string, cause error) *end {
-	err := errSuperseded
 	if cause != nil {
-		err = fmt.Errorf("%w: %v", errSuperseded, cause)
+		it.Events.Verbosef("firehose", "stopped: %v", cause)
 	}
-	return &end{err: err, movedTo: movedTo}
-}
-
-// status shows where the iteration stands in the checks of the head commit.
-// It is a convenience for people: a failure to write it never stops the run.
-func (it *iteration) status(state forge.StatusState, text string) {
-	it.writeStatus(it.ctx, state, text)
-}
-
-func (it *iteration) writeStatus(ctx context.Context, state forge.StatusState, text string) {
-	if it.work == nil {
-		return
+	reason := fmt.Sprintf("the head is no longer %s; run again", short(it.head))
+	if movedTo != "" {
+		reason = fmt.Sprintf("the head moved from %s to %s; run again", short(it.head), short(movedTo))
 	}
-	var mr mrRec
-	if err := it.work.must(fileMR, &mr); err != nil {
-		return
-	}
-	err := it.Forge.SetStatus(ctx, it.ref, it.head, forge.CommitStatus{State: state, Description: text, URL: mr.URL})
-	if err != nil {
-		it.Events.Verbosef("firehose", "could not set the commit status: %v", err)
-		return
-	}
-	it.statusSet = true
+	return &end{result: Superseded, reason: reason}
 }
 
 // agent runs one role and decodes its result into dst. A failed or invalid

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/kjulin/firehose/internal/forge"
-	"github.com/kjulin/firehose/internal/render"
 )
 
 // The MR is the database. Each head SHA has one status comment, authored by the
@@ -40,40 +39,17 @@ type AgentPass struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
-// Review is what the status keeps of a review: the new findings, for the
-// count. The review itself is its own comment and its threads.
-type Review struct {
-	Findings []forge.Finding `json:"findings"`
-}
-
-type StewardRec struct {
-	Move    string `json:"move"`
-	Summary string `json:"summary,omitempty"`
-	Pushed  string `json:"pushed,omitempty"` // new SHA when a fix was pushed
-}
-
-type ApproverRec struct {
-	Verdict string   `json:"verdict"`
-	Reasons []string `json:"reasons,omitempty"`
-}
-
-// State is everything firehose remembers about one head SHA.
+// State is what firehose remembers about one head SHA: how the last run on
+// it ended, and what that run saw (see due.go). What the run concluded is in
+// the comment itself, for people.
 type State struct {
-	V          int          `json:"v"`
-	SHA        string       `json:"sha"`
-	Tier       string       `json:"tier,omitempty"`
-	Rules      []RuleHit    `json:"rules,omitempty"`
-	AgentPass  *AgentPass   `json:"agent_pass,omitempty"`
-	Review     *Review      `json:"review,omitempty"`
-	Steward    *StewardRec  `json:"steward,omitempty"`
-	Approver   *ApproverRec `json:"approver,omitempty"`
-	Result     Result       `json:"result,omitempty"`
-	Reason     string       `json:"reason,omitempty"`
-	Observe    bool         `json:"observe,omitempty"`
-	CostUSD    float64      `json:"cost_usd,omitempty"`
-	Superseded bool         `json:"superseded,omitempty"`
-	Input      string       `json:"input,omitempty"` // hash of what the finished run saw; see due.go
-	CI         string       `json:"ci,omitempty"`    // CI result the run ended with; empty if CI was still running
+	V       int    `json:"v"`
+	SHA     string `json:"sha"`
+	Result  Result `json:"result,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Observe bool   `json:"observe,omitempty"`
+	Input   string `json:"input,omitempty"` // hash of what the finished run saw
+	CI      string `json:"ci,omitempty"`    // CI result the run ended with; empty if CI was still running
 }
 
 // loadStates returns the state of every SHA recorded on the MR by self.
@@ -131,32 +107,6 @@ func short(sha string) string {
 		return sha[:8]
 	}
 	return sha
-}
-
-// render produces the status comment for a SHA: the text for people, built by
-// package render, followed by the hidden state.
-func (s *State) render() string {
-	v := render.Status{
-		SHA: short(s.SHA), Superseded: s.Superseded, Result: string(s.Result), Observe: s.Observe, Reason: s.Reason,
-		Tier: s.Tier,
-	}
-	for _, r := range s.Rules {
-		v.Rules = append(v.Rules, render.Rule{ID: r.ID, Tier: r.Tier, Reason: r.Reason})
-	}
-	if s.AgentPass != nil {
-		v.AgentTier, v.AgentReason = s.AgentPass.Tier, s.AgentPass.Reasons
-	}
-	if s.Review != nil {
-		v.Reviewed, v.ReviewCount = true, countBySeverity(s.Review.Findings)
-	}
-	if s.Steward != nil {
-		v.StewardMove, v.StewardPushed, v.StewardSummary = s.Steward.Move, short(s.Steward.Pushed), s.Steward.Summary
-	}
-	if s.Approver != nil {
-		v.ApproverVerdict, v.ApproverReasons = s.Approver.Verdict, s.Approver.Reasons
-	}
-	// Agent-written text must not be able to open an HTML comment.
-	return strings.ReplaceAll(render.StatusComment(v), "<!--", "&lt;!--") + s.marker()
 }
 
 var severityRank = map[string]int{"critical": 0, "major": 1, "minor": 2, "nit": 3}

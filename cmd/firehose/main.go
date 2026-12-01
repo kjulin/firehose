@@ -398,7 +398,7 @@ func statusCmd(loadOp func() (*config.Operator, error)) *cobra.Command {
 				printState(st.Current)
 			}
 			for _, o := range st.Older {
-				fmt.Printf("\nearlier  %s  tier %s  %s\n", o.SHA[:min(8, len(o.SHA))], orDash(o.Tier), orDash(string(o.Result)))
+				fmt.Printf("\nearlier  %s  %s\n", o.SHA[:min(8, len(o.SHA))], orDash(string(o.Result)))
 			}
 			return nil
 		},
@@ -415,22 +415,6 @@ func printState(s *core.State) {
 	fmt.Printf("result   %s\n", res)
 	if s.Reason != "" {
 		fmt.Printf("reason   %s\n", s.Reason)
-	}
-	fmt.Printf("tier     %s\n", orDash(s.Tier))
-	for _, r := range s.Rules {
-		fmt.Printf("  rule   %s -> %s  %s\n", r.ID, r.Tier, r.Reason)
-	}
-	if s.Review != nil {
-		fmt.Printf("review   %d findings\n", len(s.Review.Findings))
-	}
-	if s.Steward != nil {
-		fmt.Printf("steward  %s\n", s.Steward.Move)
-	}
-	if s.Approver != nil {
-		fmt.Printf("approver %s\n", s.Approver.Verdict)
-	}
-	if s.CostUSD > 0 {
-		fmt.Printf("spend    $%.2f\n", s.CostUSD)
 	}
 }
 

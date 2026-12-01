@@ -160,8 +160,8 @@ func TestAChangedWorkDirectoryStopsTheRun(t *testing.T) {
 			}
 			// What is on the merge request is what firehose recorded before.
 			for _, c := range e.forge.Comments {
-				if st, ok := parseMarker(c.Body); ok && (st.Tier != "high" || st.Review == nil || len(st.Review.Findings) != 1) {
-					t.Errorf("recorded state: tier %q, review %+v", st.Tier, st.Review)
+				if _, ok := parseMarker(c.Body); ok && !(strings.Contains(c.Body, "tier **high**") && strings.Contains(c.Body, "review: 1 finding")) {
+					t.Errorf("status comment:\n%s", c.Body)
 				}
 			}
 		})

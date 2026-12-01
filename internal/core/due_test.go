@@ -163,14 +163,14 @@ func TestCheckOtherStates(t *testing.T) {
 	t.Run("state from before this was recorded", func(t *testing.T) {
 		e := newEnv(t, nil)
 		old := &State{V: 1, SHA: e.head, Result: Escalated}
-		e.forge.AddComment(e.forge.SelfName, old.render())
+		e.forge.AddComment(e.forge.SelfName, old.marker())
 		e.forge.AddComment("alice", "anything")
 		e.wantNotDue("no record of what the run saw")
 	})
 	t.Run("a state someone else posted is not firehose's", func(t *testing.T) {
 		e := newEnv(t, nil)
 		forged := &State{V: 1, SHA: e.head, Result: Merged, Input: "x"}
-		e.forge.AddComment("mallory", forged.render())
+		e.forge.AddComment("mallory", forged.marker())
 		e.wantDue("no run on")
 	})
 }
@@ -192,8 +192,8 @@ func TestCheckIsNotDueAfterALiveApproval(t *testing.T) {
 	e.wantDue("no run on " + short(movedHead) + " yet")
 }
 
-// A commit recorded as superseded has no record of what the run saw. When
-// it is the head again, Run starts over on it, so it is due.
+// A superseded run leaves no record. When its commit is the head again,
+// nothing has run on it as far as the merge request tells.
 func TestCheckIsDueWhenASupersededCommitIsTheHeadAgain(t *testing.T) {
 	e := newEnv(t, nil)
 	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
@@ -205,7 +205,7 @@ func TestCheckIsDueWhenASupersededCommitIsTheHeadAgain(t *testing.T) {
 	e.mustRun(Superseded)
 	e.forge.OnCIStatus = nil
 	e.forge.SetHead(e.head)
-	e.wantDue(short(e.head) + " is the head again")
+	e.wantDue("no run on " + short(e.head) + " yet")
 }
 
 // GitHub does not know the conflict state for a while after either branch
