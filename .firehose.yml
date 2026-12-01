@@ -82,10 +82,11 @@ agents:
         - 'internal/runner/claudecode/**'
         - 'install.sh'
         - '.goreleaser.yaml'
-  # Firehose may approve at every tier and merges nothing: a person merges
-  # every pull request. No max_merge_tier means never merge.
+  # Firehose may approve at every tier. It merges only the lowest, which is
+  # documentation alone; a person merges everything else.
   approver:
     max_approve_tier: critical
+    max_merge_tier: low
     require: { ci_green: true }
 
 budget: { per_call_usd: 5, per_run_usd: 25 }
