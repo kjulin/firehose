@@ -27,7 +27,7 @@ People can switch parts of a run off for a single merge request. These can only 
 | Label | Effect |
 |---|---|
 | `firehose:no-steward` | No fixes are pushed. |
-| `firehose:no-approve` | Firehose does not approve; its approver's verdict is passed on as advice. |
+| `firehose:no-approve` | Firehose does not approve. If its approver would approve, the iteration ends as `ESCALATED` and says so. |
 | `firehose:no-merge` | Firehose approves but does not merge. |
 
 Labels are the only switches. The forge decides who may set a label, and a label must exist in the project before it can be set. There are no comment commands.
@@ -44,9 +44,9 @@ A commit firehose has approved is not run again. `firehose run --force` runs reg
 
 The log is a file on the machine, one per merge request. Two machines do not share it, and a log that is lost costs one run on each open merge request and nothing else.
 
-An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
+Firehose does not approve while a review thread opened by a person is unresolved, CI is not green, the merge request is a draft, or it has a conflict. With an unresolved thread or failed CI the approver is not asked: there is work to do, and it goes to the steward. In the other cases the approver is asked, and if it would approve, the iteration ends as `ESCALATED` and names what holds the approval back.
 
-Immediately before it approves, firehose reads the labels, the review threads, draft status and conflicts again, so these also stop an approval while an iteration is running. CI is not read again, and a steward fix that is already running is still pushed.
+Immediately before it approves, firehose reads the merge request again: the labels, the review threads, draft status, conflicts and CI. So a change to any of these also stops an approval while an iteration is running. It does the same before it pushes a fix by the steward: the fix is not pushed if the head has moved, if `enabled_when` no longer holds, or if `firehose:no-steward` was set meanwhile.
 
 If the forge itself refuses the approval, for example because firehose runs under the author's own account, the iteration ends as `ESCALATED` with the forge's reason.
 
