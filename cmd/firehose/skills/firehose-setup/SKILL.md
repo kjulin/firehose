@@ -138,7 +138,7 @@ The user needs the team's agreement for this, and three things only they can pro
 - It runs `firehose run` on the pull request's address with `--config` pointing at a file the job writes, as the reference workflow does (a missing file is an error). Write `observe: true` in that file at first; the team changes it to `observe: false` when it wants firehose to act.
 - Exit codes 10 and 20 count as success. The workflow has exactly one job. Runs are never cancelled.
 - Actions are pinned to a commit.
-- Copy these from the reference workflow unchanged: the `on:` block with the `opened`, `synchronize` and `labeled` types and its `if:` filter (label opt-in needs `labeled`; fork pull requests are skipped), `permissions: contents: read`, a concurrency group per pull request, the install of `bubblewrap` and `socat` and the AppArmor sysctl the steward's sandbox needs, and the unsetting of empty credential variables before `firehose run`.
+- Copy these from the reference workflow unchanged: the two cache steps that keep firehose's run log between jobs (without them every event is a full run), `--force` when the job is run again, the `on:` block with the `opened`, `synchronize` and `labeled` types and its `if:` filter (label opt-in needs `labeled`; fork pull requests are skipped), `permissions: contents: read`, a concurrency group per pull request, the install of `bubblewrap` and `socat` and the AppArmor sysctl the steward's sandbox needs, and the unsetting of empty credential variables before `firehose run`.
 
 Open a merge request with the workflow. It is a change to CI, so firehose itself will give it the top tier, and a person merges it. The secrets are `FIREHOSE_GITHUB_TOKEN` and `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`; the user adds them in the repository's settings, or with `gh secret set <NAME>` in their own terminal.
 
@@ -154,7 +154,7 @@ Either way:
 
 - Create the switch labels in the project, with the user's agreement, so that people can switch parts of a run off on one merge request: `firehose:no-steward`, `firehose:no-approve`, `firehose:no-merge`. A label that does not exist cannot be set, and labels are the only switches.
 - If the policy opts merge requests in by label, add the label to one and watch the first run with the user.
-- Exit codes of `firehose run`, for scripts: 0 approved, merged or skipped; 10 another iteration is due; 20 escalated to a person; 1 an error.
+- Exit codes of `firehose run`, for scripts: 0 approved, merged, skipped or not due; 10 another iteration is due; 20 escalated to a person; 1 an error.
 
 ## Finish
 

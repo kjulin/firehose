@@ -1,11 +1,10 @@
 // Package watch is the loop behind "firehose watch": it polls for open merge
 // requests and starts an iteration on each one that is due.
 //
-// Whether an iteration is due is decided from what firehose recorded on the
-// merge request (core.Check), so a restarted watcher does not run everything
-// again. The watcher itself only remembers what the merge request cannot
-// tell it: runs that failed and are waiting for a retry, and merge requests
-// that firehose skipped without leaving a record.
+// Whether an iteration is due is decided from the log of finished runs
+// (guard.Check), so a restarted watcher does not run everything again. The
+// watcher itself only remembers what that log does not have: runs that failed
+// and are waiting for a retry, and merge requests that firehose skipped.
 package watch
 
 import (
@@ -16,6 +15,7 @@ import (
 
 	"github.com/kjulin/firehose/internal/core"
 	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/guard"
 )
 
 // Ops is what the loop needs done. It knows nothing about forges or agents.
@@ -25,8 +25,9 @@ type Ops interface {
 	// still handled.
 	List(ctx context.Context) ([]forge.ChangeRef, error)
 	// Check says whether an iteration is due. It must be cheap.
-	Check(ctx context.Context, ref forge.ChangeRef) (core.Due, error)
-	// Run performs one iteration.
+	Check(ctx context.Context, ref forge.ChangeRef) (guard.Due, error)
+	// Run performs one iteration, unless a last check says that none is due
+	// any more; it then returns an Outcome without a Result.
 	Run(ctx context.Context, ref forge.ChangeRef) (core.Outcome, error)
 }
 
@@ -47,7 +48,7 @@ type Config struct {
 // valid for the head and input it was made for.
 type memo struct {
 	head, input string
-	skipped     bool      // firehose skipped it; nothing is recorded on the merge request
+	skipped     bool      // firehose skipped it; a skip is not in the log of finished runs
 	fails       int       // failed runs in a row
 	next        time.Time // no retry before this
 	gaveUp      bool      // the give-up line was logged
@@ -203,7 +204,7 @@ func (l *loop) busy(ref forge.ChangeRef) bool {
 }
 
 // admit applies what the watcher remembers to a merge request that is due.
-func (l *loop) admit(ref forge.ChangeRef, due core.Due) bool {
+func (l *loop) admit(ref forge.ChangeRef, due guard.Due) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	m := l.memos[ref]
@@ -227,7 +228,7 @@ func (l *loop) admit(ref forge.ChangeRef, due core.Due) bool {
 	return true
 }
 
-func (l *loop) start(ctx context.Context, ref forge.ChangeRef, due core.Due) {
+func (l *loop) start(ctx context.Context, ref forge.ChangeRef, due guard.Due) {
 	l.mu.Lock()
 	l.active[ref] = true
 	l.mu.Unlock()
@@ -257,9 +258,11 @@ func (l *loop) start(ctx context.Context, ref forge.ChangeRef, due core.Due) {
 			m.next = l.cfg.now().Add(wait)
 			l.cfg.Log("%s: run failed (%d of %d): %v", name(ref), m.fails, l.cfg.MaxAttempts, err)
 			l.failed++
+		case out.Result == "":
+			l.cfg.Log("%s: not due any more", name(ref))
 		default:
 			m.fails, m.next = 0, time.Time{}
-			// A skip leaves nothing on the merge request to compare with.
+			// A skip is not in the log of finished runs.
 			m.skipped = out.Result == core.Skipped
 			line := string(out.Result)
 			if out.Observe {

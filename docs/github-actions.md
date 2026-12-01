@@ -15,9 +15,11 @@ What matters in the workflow, if you write your own:
 - **Use `pull_request_target`, not `pull_request`.** The job holds both secrets. With `pull_request` the workflow file is taken from the pull request, and its author could change it to print them. With `pull_request_target` it is always the one on the default branch. For the same reason, never check out or build the pull request's code in the job: firehose fetches it itself and only the sandboxed steward runs it.
 - **Exit codes 10 and 20 are results.** Treat them as success, or a fix that was pushed and an escalation show up as a failed job.
 - **Firehose does not wait for itself.** It leaves the checks of its own workflow out when it reads CI. For that to work, the workflow must have exactly one job, and the token firehose uses must be able to read workflow runs.
+- **Keep firehose's run log between jobs.** One push can start several jobs: opening a pull request with the label on fires two events, and a fix by the steward fires another while the first is queued. Firehose does not run twice on a pull request it has already dealt with, but it knows from a log on the machine, and a runner starts empty. The workflow here restores `~/.local/state/firehose/runlog` from the Actions cache before the run and saves it afterwards. Without those two steps every event is a full run. A cache that was evicted costs one run.
+- **Re-run means run.** The workflow passes `--force` when the job is run again from the Actions page, so that button always starts an iteration.
 - Run it or a watcher on a repository, not both: they would start iterations on the same pull request at the same time.
 
-Not covered by these three events: a comment or review by a person, a CI job that is run again, an edited description, marking a draft ready for review, reopening, and changing the base branch. A push, or removing and adding the label, starts a new iteration.
+Not covered by these three events: a comment or review by a person, a CI job that is run again, an edited description, marking a draft ready for review, reopening, and changing the base branch. A push starts a new iteration. On a pull request that has not changed otherwise, use "Re-run jobs" on the last run of the workflow: adding the label again ends as `NOT DUE` when nothing else changed.
 
 Pin the actions to a commit and Claude Code to a version, as the workflow here does: the job holds both secrets.
 

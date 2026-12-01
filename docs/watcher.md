@@ -12,7 +12,7 @@ It polls the repositories once a minute and runs an iteration on each open merge
 - or something a person controls has changed since the last run: a push, a comment or review thread, a label, the title or description, draft or conflict state, the target branch;
 - or CI ended in a different state than the one the last run saw.
 
-Firehose records what each run saw on the merge request itself, so a restarted watcher does not start over. A merge to the target branch alone does not make the other merge requests due.
+Firehose keeps a log of finished runs in `runlog/` under the state directory, so a restarted watcher does not start over. A watcher that moves to another machine without that directory runs once more on every open merge request. A merge to the target branch alone does not make the other merge requests due.
 
 | Setting | Flag | Operator config | Default |
 |---|---|---|---|

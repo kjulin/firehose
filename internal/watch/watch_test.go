@@ -11,6 +11,7 @@ import (
 
 	"github.com/kjulin/firehose/internal/core"
 	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/guard"
 )
 
 // fakeOps is a set of merge requests. A run records itself and returns what
@@ -19,7 +20,7 @@ import (
 type fakeOps struct {
 	mu       sync.Mutex
 	open     []forge.ChangeRef
-	due      map[forge.ChangeRef]core.Due
+	due      map[forge.ChangeRef]guard.Due
 	result   map[forge.ChangeRef]func(n int) (core.Outcome, error) // n counts the runs of that merge request from 1
 	runs     map[forge.ChangeRef]int
 	checks   int
@@ -35,10 +36,10 @@ type fakeOps struct {
 func mr(n int) forge.ChangeRef { return forge.ChangeRef{Project: "o/r", IID: n} }
 
 func newOps(n int) *fakeOps {
-	f := &fakeOps{due: map[forge.ChangeRef]core.Due{}, result: map[forge.ChangeRef]func(int) (core.Outcome, error){}, runs: map[forge.ChangeRef]int{}}
+	f := &fakeOps{due: map[forge.ChangeRef]guard.Due{}, result: map[forge.ChangeRef]func(int) (core.Outcome, error){}, runs: map[forge.ChangeRef]int{}}
 	for i := 1; i <= n; i++ {
 		f.open = append(f.open, mr(i))
-		f.due[mr(i)] = core.Due{Due: true, Why: "no run yet", Head: "h1", Input: "i1"}
+		f.due[mr(i)] = guard.Due{Due: true, Why: "no run yet", Head: "h1", Input: "i1"}
 	}
 	return f
 }
@@ -52,7 +53,7 @@ func (f *fakeOps) List(context.Context) ([]forge.ChangeRef, error) {
 	return append([]forge.ChangeRef(nil), f.open...), f.listErr
 }
 
-func (f *fakeOps) Check(_ context.Context, ref forge.ChangeRef) (core.Due, error) {
+func (f *fakeOps) Check(_ context.Context, ref forge.ChangeRef) (guard.Due, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.checks++
@@ -62,7 +63,7 @@ func (f *fakeOps) Check(_ context.Context, ref forge.ChangeRef) (core.Due, error
 	f.checked[ref]++
 	if f.checkErr != nil {
 		if err := f.checkErr(ref, f.checked[ref]); err != nil {
-			return core.Due{}, err
+			return guard.Due{}, err
 		}
 	}
 	return f.due[ref], nil
@@ -103,7 +104,7 @@ func (f *fakeOps) ran(ref forge.ChangeRef) int {
 	return f.runs[ref]
 }
 
-func (f *fakeOps) set(ref forge.ChangeRef, d core.Due) {
+func (f *fakeOps) set(ref forge.ChangeRef, d guard.Due) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.due[ref] = d
@@ -165,7 +166,7 @@ func (h *harness) logged(sub string) int {
 
 func TestRunsWhatIsDueAndOnlyOnce(t *testing.T) {
 	ops := newOps(2)
-	ops.set(mr(2), core.Due{Why: "nothing changed", Head: "h1", Input: "i1"})
+	ops.set(mr(2), guard.Due{Why: "nothing changed", Head: "h1", Input: "i1"})
 	h := newHarness(ops, Config{})
 	for i := 0; i < 3; i++ {
 		h.pollAndWait()
@@ -177,7 +178,7 @@ func TestRunsWhatIsDueAndOnlyOnce(t *testing.T) {
 		t.Errorf("log: %q", h.logs)
 	}
 	// The merge request changes: due again, once.
-	ops.set(mr(1), core.Due{Due: true, Why: "changed", Head: "h1", Input: "i2"})
+	ops.set(mr(1), guard.Due{Due: true, Why: "changed", Head: "h1", Input: "i2"})
 	h.pollAndWait()
 	h.pollAndWait()
 	if ops.ran(mr(1)) != 2 {
@@ -201,7 +202,7 @@ func TestSkippedIsNotRunAgainUntilItChanges(t *testing.T) {
 		t.Fatalf("runs: %d", ops.ran(mr(1)))
 	}
 	// Someone adds the label.
-	ops.set(mr(1), core.Due{Due: true, Why: "no run yet", Head: "h1", Input: "with-label"})
+	ops.set(mr(1), guard.Due{Due: true, Why: "no run yet", Head: "h1", Input: "with-label"})
 	h.pollAndWait()
 	if ops.ran(mr(1)) != 2 {
 		t.Fatalf("runs after the label: %d", ops.ran(mr(1)))
@@ -241,7 +242,7 @@ func TestFailedRunsAreRetriedWithBackoffThenGivenUp(t *testing.T) {
 	}
 
 	// A change gives it a clean slate.
-	ops.set(mr(1), core.Due{Due: true, Why: "changed", Head: "h2", Input: "i1"})
+	ops.set(mr(1), guard.Due{Due: true, Why: "changed", Head: "h2", Input: "i1"})
 	h.pollAndWait()
 	if n := ops.ran(mr(1)); n != 4 {
 		t.Fatalf("runs after a push: %d", n)
@@ -359,7 +360,7 @@ func TestIncompleteListForgetsNothing(t *testing.T) {
 		t.Fatalf("a skipped merge request ran again: %v", ops.runs)
 	}
 	// What an incomplete list does have is handled.
-	ops.set(mr(2), core.Due{Due: true, Why: "no run yet", Head: "h1", Input: "with-label"})
+	ops.set(mr(2), guard.Due{Due: true, Why: "no run yet", Head: "h1", Input: "with-label"})
 	ops.mu.Lock()
 	ops.open, ops.listErr = []forge.ChangeRef{mr(2)}, errors.New("o/q: 502")
 	ops.mu.Unlock()

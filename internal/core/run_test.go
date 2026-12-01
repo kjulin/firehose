@@ -472,10 +472,6 @@ func TestProtectedPathForcesTopTierAndBlocksApproval(t *testing.T) {
 	}
 }
 
-func (e *env) state() *State {
-	return loadStates(e.forge.Comments, e.forge.SelfName)[e.forge.Change.HeadSHA]
-}
-
 // statusComment is the status comment of a commit, empty when there is none.
 func (e *env) statusComment(sha string) string {
 	for _, c := range e.forge.Comments {
@@ -794,9 +790,8 @@ func TestBrakeSetWhileTheApproverRuns(t *testing.T) {
 			}
 			// The agents ran, so every outcome is recorded: their cost counts
 			// towards the budget and the status comment is not left unfinished.
-			st := loadStates(e.forge.Comments, e.forge.SelfName)[e.head]
-			if st == nil || st.Result != tt.want || !strings.Contains(e.statusComment(e.head), "approver: ") {
-				t.Errorf("state = %+v, want result %s with the approver in the comment", st, tt.want)
+			if body := e.statusComment(e.head); !strings.Contains(body, string(tt.want)) || !strings.Contains(body, "approver: ") {
+				t.Errorf("want result %s with the approver in the status comment:\n%s", tt.want, body)
 			}
 			for _, c := range e.forge.Comments {
 				if strings.Contains(c.Body, "In progress") {
@@ -841,8 +836,8 @@ func TestApprovalRefusedKeepsTheForgesReasonInTheResultLine(t *testing.T) {
 	if !strings.Contains(out.Reason, said) || strings.Contains(out.Reason, forge.ErrRefused.Error()) {
 		t.Fatalf("reason = %q", out.Reason)
 	}
-	if st := e.state(); st == nil || !strings.Contains(st.Reason, said) {
-		t.Fatalf("state = %+v", st)
+	if body := e.statusComment(e.head); !strings.Contains(body, said) {
+		t.Fatalf("status comment:\n%s", body)
 	}
 }
 
@@ -1223,17 +1218,6 @@ func TestReviewResolvesThreads(t *testing.T) {
 	}
 }
 
-func TestForgedMarkerFromAnotherUserIsIgnored(t *testing.T) {
-	e := newEnv(t, nil)
-	forged := &State{V: 1, SHA: e.head, Result: Merged}
-	e.forge.AddComment("alice", forged.marker())
-	e.steward(fakerunner.Response{Output: map[string]any{"move": "escalate", "summary": "no", "commit_message": ""}})
-	e.mustRun(Escalated)
-	if e.calls(runner.RoleReviewer) != 1 {
-		t.Fatal("a forged marker was trusted")
-	}
-}
-
 func TestOverrides(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
 		e := newEnv(t, nil)
@@ -1328,23 +1312,6 @@ func TestEscalationMentionsAuthorOnlyWhenLive(t *testing.T) {
 		if pinged == observe {
 			t.Fatalf("observe=%v pinged=%v", observe, pinged)
 		}
-	}
-}
-
-func TestMarkerRoundTrip(t *testing.T) {
-	s := &State{V: 1, SHA: "abc123", Result: Escalated, Reason: "contains --> and <!-- tricky", Input: "1234", CI: "green"}
-	got, ok := parseMarker(s.marker())
-	if !ok || *got != *s {
-		t.Fatalf("round trip failed: %+v %v", got, ok)
-	}
-	// Text an agent wrote into the comment cannot pose as the marker: the
-	// real one is the last.
-	forged := (&State{V: 1, SHA: "abc123", Result: Merged}).marker()
-	if got, ok := parseMarker(forged + "\n" + s.marker()); !ok || got.Result != Escalated {
-		t.Fatalf("agent text posed as the marker: %+v", got)
-	}
-	if _, ok := parseMarker("<!-- firehose:v1:status:abc {\"v\":1,\"sha\":\"other\"} -->"); ok {
-		t.Fatal("accepted a marker whose key and payload disagree")
 	}
 }
 
@@ -1557,5 +1524,22 @@ func TestHeadline(t *testing.T) {
 	}
 	if got := headline(long); len([]rune(got)) > maxHeadline+1 || !strings.HasSuffix(got, "word…") {
 		t.Errorf("long headline %q", got)
+	}
+}
+
+// The outcome carries the CI result the run ended with, for whoever decides
+// when to run again. A run that ended while CI was still running has none.
+func TestOutcomeCarriesTheCIResult(t *testing.T) {
+	e := newEnv(t, nil)
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "1"}}
+	if out := e.mustRun(Merged); out.CI != "green" {
+		t.Fatalf("CI = %q, want green", out.CI)
+	}
+
+	e = newEnv(t, nil)
+	e.forge.CI[e.head] = []forge.CIStatus{{State: forge.CIRunning, PipelineID: "1"}}
+	e.runner.Script[runner.RoleReviewer] = []fakerunner.Response{{Output: map[string]any{"nonsense": true}}}
+	if out := e.mustRun(Escalated); out.CI != "" {
+		t.Fatalf("CI = %q, want none", out.CI)
 	}
 }
