@@ -227,4 +227,4 @@ These can only tighten the policy:
 | `ESCALATED` with "steward agent failed" | Read the steward's `.stderr` and `.jsonl` in the run's log directory; most often the sandbox. Run `firehose doctor`. |
 | `OBSERVE would be ...` | Observe mode is on. Nothing was pushed, approved or merged. |
 
-`firehose status <MR URL>` shows what firehose has recorded on a merge request.
+`NOT DUE` is not a result of an iteration: firehose has already dealt with the merge request as it is now and did not run. `firehose run --force` runs regardless.

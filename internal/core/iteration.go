@@ -41,6 +41,7 @@ type Outcome struct {
 	Reason  string // one line
 	SHA     string // head SHA the iteration ran on
 	NewSHA  string // set for Pushed
+	CI      string // CI result the run ended with; empty if CI was still running or was never read
 	RunDir  string // kept run directory, when it was kept
 }
 

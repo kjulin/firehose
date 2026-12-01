@@ -4,9 +4,8 @@
 
 | Command | Purpose |
 |---|---|
-| `firehose run <MR URL>` | One iteration on a merge request. `-v` shows agent reasoning, `-q` only the result, `--log-format json` for machines. |
+| `firehose run <MR URL>` | One iteration on a merge request, unless firehose has already dealt with it as it is now. `--force` runs regardless. `-v` shows agent reasoning, `-q` only the result, `--log-format json` for machines. |
 | `firehose watch [repository URL...]` | Poll repositories and run an iteration on every merge request that is due. |
-| `firehose status <MR URL>` | Show what firehose has recorded on a merge request. |
 | `firehose classify` | Classify local changes. No network, no agent. |
 | `firehose rules test [dir]` | Run rule fixtures from `.firehose/fixtures`. |
 | `firehose config validate [file]` | Check a policy file, including every rule expression. |
@@ -35,7 +34,15 @@ Labels are the only switches. The forge decides who may set a label, and a label
 
 To stop firehose on one merge request altogether, make the policy's `enabled_when` false for it. With a policy that opts merge requests in by label, remove that label. A policy that acts on every merge request can leave a way out, for example `enabled_when: '!labels.exists(l, l == "firehose:off")'`. `enabled_when` is evaluated at the start of a run and again before firehose pushes, approves or merges, so it also stops a run that is under way.
 
-`firehose run` always runs a full, fresh iteration when the merge request is open and the policy's `enabled_when` holds for it. It does not look at what an earlier run did, also not on the same commit. Deciding whether a run is due is the watcher's job.
+An iteration is always a full, fresh one: it reads nothing back from what an earlier run did. Whether one is needed at all is decided before it starts, by `firehose run` and by the watcher alike. Firehose keeps a log of the runs that finished, in `runlog/` under the state directory, and does not run again on a merge request it has already dealt with as it is now. `firehose run` then prints `NOT DUE` with the reason and exits with code 0. An iteration is due when:
+
+- firehose has no finished run on the head commit yet;
+- or something a person controls has changed since the last run: a push, a comment or review thread, a label, the title or description, draft or conflict state, the target branch;
+- or CI ended in a different state than the one the last run saw.
+
+A commit firehose has approved is not run again. `firehose run --force` runs regardless, and so does `--dry-run`.
+
+The log is a file on the machine, one per merge request. Two machines do not share it, and a log that is lost costs one run on each open merge request and nothing else.
 
 An unresolved review thread opened by a person blocks approval. So does draft status, a merge conflict, and CI that is not green.
 
@@ -65,7 +72,7 @@ Each iteration works in a private directory that is removed afterwards. `firehos
 | `repo/` | The checkout of the head commit. The only place the steward can write. |
 | `work/` | One file per stage, written by firehose: `mr.json`, `comments.json`, `diff.patch`, `classify.json`, `policy.json`, `review.json`, `ci.json`, `approve.json`, `fix.json`, `spend.json`. |
 
-The stages of an iteration pass their results on through `work/`, and the agents read the same files. So the directory shows how far a run got and what each stage concluded. The state on the merge request is these files, stored at the end of a run. Firehose checks that the files are what it wrote before it reads them back, and stops the run if one was changed.
+The stages of an iteration pass their results on through `work/`, and the agents read the same files. So the directory shows how far a run got and what each stage concluded. Firehose checks that the files are what it wrote before it reads them back, and stops the run if one was changed.
 
 ## Known limits
 

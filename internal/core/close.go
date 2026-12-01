@@ -1,5 +1,7 @@
 package core
 
+import "github.com/kjulin/firehose/internal/forge"
+
 // close ends an iteration, however it ended. It is the only place that
 // records a result: the status comment on the merge request, the comment
 // that asks for a person, the status line on the commit, the run directory
@@ -14,6 +16,14 @@ func (it *iteration) close(e *end) (Outcome, error) {
 	if err == nil && it.work != nil && out.Result != Superseded {
 		if err = it.record(out); err == nil && out.Result == Escalated {
 			err = it.askForPerson(out, e.detail)
+		}
+	}
+	// The CI result the run ended with. A run that ended while CI was still
+	// running did not depend on its result.
+	var ci ciRec
+	if it.work != nil {
+		if ok, _ := it.work.get(fileCI, &ci); ok && ci.State != string(forge.CIRunning) {
+			out.CI = ci.State
 		}
 	}
 	it.finalStatus(out, err)

@@ -15,6 +15,7 @@ import (
 	"github.com/kjulin/firehose/internal/core"
 	"github.com/kjulin/firehose/internal/events"
 	"github.com/kjulin/firehose/internal/forge"
+	"github.com/kjulin/firehose/internal/guard"
 	"github.com/kjulin/firehose/internal/watch"
 )
 
@@ -136,9 +137,9 @@ func (w *watcher) List(ctx context.Context) ([]forge.ChangeRef, error) {
 	return all, errors.Join(errs...)
 }
 
-func (w *watcher) Check(ctx context.Context, ref forge.ChangeRef) (core.Due, error) {
+func (w *watcher) Check(ctx context.Context, ref forge.ChangeRef) (guard.Due, error) {
 	s := w.sessions[ref.Project]
-	return core.Check(ctx, s.forge, ref, s.op.ObserveMode())
+	return guard.Check(ctx, s.forge, ref, s.op.ObserveMode(), runLog(s.op))
 }
 
 func (w *watcher) Run(ctx context.Context, ref forge.ChangeRef) (core.Outcome, error) {
@@ -146,7 +147,11 @@ func (w *watcher) Run(ctx context.Context, ref forge.ChangeRef) (core.Outcome, e
 	if w.terminal != nil {
 		o.terminal = events.Leveled{Sink: named{w.terminal, fmt.Sprintf("%s!%d: ", ref.Project, ref.IID)}, Max: events.Normal}
 	}
-	return iterate(ctx, w.sessions[ref.Project], ref, o)
+	s := w.sessions[ref.Project]
+	out, _, err := guard.RunIfDue(ctx, s.forge, ref, s.op.ObserveMode(), runLog(s.op), func(ctx context.Context) (core.Outcome, error) {
+		return iterate(ctx, s, ref, o)
+	})
+	return out, err
 }
 
 // named puts the merge request in front of every message, so that the events

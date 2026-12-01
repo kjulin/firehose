@@ -30,6 +30,7 @@ import (
 	"github.com/kjulin/firehose/internal/forge"
 	"github.com/kjulin/firehose/internal/forge/github"
 	"github.com/kjulin/firehose/internal/forge/gitlab"
+	"github.com/kjulin/firehose/internal/guard"
 	"github.com/kjulin/firehose/internal/runner"
 	"github.com/kjulin/firehose/internal/runner/claudecode"
 	"github.com/kjulin/firehose/internal/secrets"
@@ -92,7 +93,7 @@ func main() {
 		return config.LoadOperator(config.DefaultOperatorPath(), false)
 	}
 
-	root.AddCommand(runCmd(loadOp, hardenErr), watchCmd(loadOp, hardenErr), statusCmd(loadOp), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr), skillCmd())
+	root.AddCommand(runCmd(loadOp, hardenErr), watchCmd(loadOp, hardenErr), classifyCmd(), rulesCmd(), configCmd(), initCmd(), doctorCmd(loadOp, hardenErr), skillCmd())
 
 	err := root.ExecuteContext(ctx)
 	var ee exitError
@@ -163,7 +164,7 @@ func connect(loadOp func() (*config.Operator, error), mrURL string) (*session, e
 }
 
 func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Command {
-	var verbose, quiet, keep, dryRun bool
+	var verbose, quiet, keep, dryRun, force bool
 	var logFormat, policyPath string
 	cmd := &cobra.Command{
 		Use:   "run <merge request URL>",
@@ -172,7 +173,11 @@ func runCmd(loadOp func() (*config.Operator, error), hardenErr error) *cobra.Com
 then approve and merge if the approver finds the commit ready, or else let
 the steward fix it or hand it to a person.
 
-Exit codes: 0 approved, merged or skipped; 10 run again, because the steward
+Nothing runs when firehose has already dealt with the merge request as it is
+now: the result is NOT DUE. Firehose knows from its log of finished runs on
+this machine, in the state directory. --force runs regardless.
+
+Exit codes: 0 approved, merged, skipped or not due; 10 run again, because the steward
 pushed a fix or the head commit changed during the run; 20 escalated to a
 human; 1 error.`,
 		Args: cobra.ExactArgs(1),
@@ -206,12 +211,30 @@ human; 1 error.`,
 					return err
 				}
 			}
-			out, err := iterate(ctx, s, s.ref, iterateOpts{
-				terminal: events.Leveled{Sink: sink, Max: level}, hardenErr: hardenErr,
-				keep: keep, dryRun: dryRun, localPolicy: localPolicy, policyPath: policyPath,
-			})
+			run := func(ctx context.Context) (core.Outcome, error) {
+				return iterate(ctx, s, s.ref, iterateOpts{
+					terminal: events.Leveled{Sink: sink, Max: level}, hardenErr: hardenErr,
+					keep: keep, dryRun: dryRun, localPolicy: localPolicy, policyPath: policyPath,
+				})
+			}
+			// A dry run leaves nothing behind and is always asked for.
+			if dryRun || force {
+				out, err := run(ctx)
+				if err != nil {
+					return err
+				}
+				if code := out.ExitCode(); code != 0 {
+					return exitError{code}
+				}
+				return nil
+			}
+			out, due, err := guard.RunIfDue(ctx, s.forge, s.ref, s.op.ObserveMode(), runLog(s.op), run)
 			if err != nil {
 				return err
+			}
+			if !due.Due {
+				events.New(sink, level).Result("NOT DUE  "+due.Why, map[string]any{"result": "NOT_DUE", "sha": due.Head})
+				return nil
 			}
 			if code := out.ExitCode(); code != 0 {
 				return exitError{code}
@@ -224,6 +247,7 @@ human; 1 error.`,
 	cmd.Flags().StringVar(&logFormat, "log-format", "text", "text or json")
 	cmd.Flags().StringVar(&policyPath, "policy", "", "use this local policy file instead of .firehose.yml on the target branch")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "write nothing to the merge request; print what would be posted instead")
+	cmd.Flags().BoolVar(&force, "force", false, "run even if firehose has already dealt with the merge request as it is now")
 	cmd.Flags().BoolVar(&keep, "keep", false, "keep the run directory (checkout, context files, agent transcripts)")
 	cmd.MarkFlagsMutuallyExclusive("verbose", "quiet")
 	return cmd
@@ -262,6 +286,11 @@ type iterateOpts struct {
 
 	localPolicy []byte
 	policyPath  string
+}
+
+// runLog is the guard's log of finished runs, in the state directory.
+func runLog(op *config.Operator) guard.Log {
+	return guard.Log{Dir: filepath.Join(op.StateDir, "runlog")}
 }
 
 // iterate performs one iteration on ref with the session's forge and token:
@@ -373,49 +402,6 @@ func denyRead(op *config.Operator) []string {
 		out = append(out, p)
 	}
 	return append(out, op.Sandbox.DenyRead...)
-}
-
-func statusCmd(loadOp func() (*config.Operator, error)) *cobra.Command {
-	return &cobra.Command{
-		Use:   "status <merge request URL>",
-		Short: "Show what firehose has recorded on a merge request",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := connect(loadOp, args[0])
-			if err != nil {
-				return err
-			}
-			st, err := core.ReadStatus(cmd.Context(), s.forge, s.ref)
-			if err != nil {
-				return err
-			}
-			cr := st.Change
-			fmt.Printf("%s!%d  %q  (%s)\n", cr.Ref.Project, cr.Ref.IID, cr.Title, cr.State)
-			fmt.Printf("head     %s\n", cr.HeadSHA)
-			if st.Current == nil {
-				fmt.Println("firehose has not run on this commit")
-			} else {
-				printState(st.Current)
-			}
-			for _, o := range st.Older {
-				fmt.Printf("\nearlier  %s  %s\n", o.SHA[:min(8, len(o.SHA))], orDash(string(o.Result)))
-			}
-			return nil
-		},
-	}
-}
-
-func printState(s *core.State) {
-	res := orDash(string(s.Result))
-	if s.Result == "" {
-		res = "in progress or interrupted"
-	} else if s.Observe {
-		res = "observe only, would be " + res
-	}
-	fmt.Printf("result   %s\n", res)
-	if s.Reason != "" {
-		fmt.Printf("reason   %s\n", s.Reason)
-	}
 }
 
 func orDash(s string) string {

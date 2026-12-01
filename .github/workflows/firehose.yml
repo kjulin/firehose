@@ -60,8 +60,22 @@ jobs:
         run: |
           printf 'observe: false\n' > "$RUNNER_TEMP/firehose.yml"
           "$RUNNER_TEMP/firehose" --config "$RUNNER_TEMP/firehose.yml" doctor
+      # Firehose's log of finished runs. A runner starts empty, and without
+      # the log every event is a full run: a pull request opened with the
+      # label on fires two, and a fix by the steward a third. With it, an
+      # event for a pull request firehose has already dealt with ends as
+      # NOT DUE. A cache cannot be overwritten, so each job saves under its
+      # own key and restores the newest one of the pull request.
+      - name: Restore the run log
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/state/firehose/runlog
+          key: firehose-runlog-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: firehose-runlog-${{ github.event.pull_request.number }}-
       - name: Run firehose
         env:
+          # "Re-run jobs" on the Actions page is a person asking for a run.
+          FORCE: ${{ github.run_attempt > 1 && '--force' || '' }}
           FIREHOSE_GITHUB_TOKEN: ${{ secrets.FIREHOSE_GITHUB_TOKEN }}
           # Claude Code needs one of these two. The API key is used when both
           # are set.
@@ -82,7 +96,7 @@ jobs:
             exit 1
           fi
           code=0
-          "$RUNNER_TEMP/firehose" --config "$RUNNER_TEMP/firehose.yml" run "$PR_URL" || code=$?
+          "$RUNNER_TEMP/firehose" --config "$RUNNER_TEMP/firehose.yml" run $FORCE "$PR_URL" || code=$?
           # 10 (a fix was pushed, the push starts the next run) and 20 (waiting
           # for a person) are results, not failures of this job. The result is
           # on the pull request, in firehose's comment and its status line.
@@ -90,3 +104,8 @@ jobs:
             0|10|20) exit 0 ;;
             *) exit "$code" ;;
           esac
+      - name: Save the run log
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/state/firehose/runlog
+          key: firehose-runlog-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
