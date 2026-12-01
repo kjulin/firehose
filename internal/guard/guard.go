@@ -169,14 +169,28 @@ func sameInput(logged string, cr forge.ChangeRequest, comments []forge.Comment, 
 // never hides a change.
 func RunIfDue(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe bool, log Log,
 	run func(context.Context) (core.Outcome, error)) (core.Outcome, Due, error) {
+	return Run(ctx, f, ref, observe, false, log, run)
+}
+
+// Run is RunIfDue, except that with force it calls run whether or not an
+// iteration is due. A forced run still takes the lock and is logged like any
+// other, so the next check knows what it did.
+func Run(ctx context.Context, f forge.Forge, ref forge.ChangeRef, observe, force bool, log Log,
+	run func(context.Context) (core.Outcome, error)) (core.Outcome, Due, error) {
 	unlock, err := log.lock(ref)
 	if err != nil {
 		return core.Outcome{}, Due{}, err
 	}
 	defer unlock()
 	due, err := Check(ctx, f, ref, observe, log)
-	if err != nil || !due.Due {
+	if err != nil {
 		return core.Outcome{}, due, err
+	}
+	if force && !due.Due {
+		due.Due, due.Why = true, "forced; "+due.Why
+	}
+	if !due.Due {
+		return core.Outcome{}, due, nil
 	}
 	out, err := run(ctx)
 	if err != nil {

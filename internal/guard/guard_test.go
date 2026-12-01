@@ -260,6 +260,41 @@ func TestCheckIsNotDueAfterALiveApproval(t *testing.T) {
 	e.wantDue("no run on " + short(movedHead) + " yet")
 }
 
+// A forced run skips the due check, not the log: after it approved a commit,
+// the next event on that commit does not run again.
+func TestAForcedRunIsLogged(t *testing.T) {
+	e := newEnv(t)
+	e.ci = "red"
+	e.forge.CI[head] = []forge.CIStatus{{State: forge.CIRed, PipelineID: "1"}}
+	e.run()
+	e.wantNotDue("nothing changed since ESCALATED")
+	forced := func() (core.Outcome, Due) {
+		t.Helper()
+		out, due, err := Run(context.Background(), e.forge, e.forge.Change.Ref, false, true, e.log, func(context.Context) (core.Outcome, error) {
+			e.runs++
+			return core.Outcome{Result: e.result, SHA: e.forge.Change.HeadSHA, CI: e.ci}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, due
+	}
+	// CI goes green and someone re-runs the job.
+	e.forge.CI[head] = []forge.CIStatus{{State: forge.CIGreen, PipelineID: "2"}}
+	e.result, e.ci = core.Approved, "green"
+	if out, due := forced(); !due.Due || out.Result != core.Approved || e.runs != 2 {
+		t.Fatalf("forced run: %+v, %+v, %d runs", out, due, e.runs)
+	}
+	e.wantNotDue("already approved for this commit")
+	if _, due := e.run(); due.Due || e.runs != 2 {
+		t.Fatalf("ran again after a forced approval: %+v, %d runs", due, e.runs)
+	}
+	// Forced again, it runs even though nothing is due.
+	if _, due := forced(); !due.Due || !strings.HasPrefix(due.Why, "forced") || e.runs != 3 {
+		t.Fatalf("second forced run: %+v, %d runs", due, e.runs)
+	}
+}
+
 // One merge request is checked and run by one process at a time.
 func TestASecondProcessIsTurnedAway(t *testing.T) {
 	e := newEnv(t)

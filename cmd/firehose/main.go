@@ -218,7 +218,7 @@ human; 1 error.`,
 				})
 			}
 			// A dry run leaves nothing behind and is always asked for.
-			if dryRun || force {
+			if dryRun {
 				out, err := run(ctx)
 				if err != nil {
 					return err
@@ -228,7 +228,8 @@ human; 1 error.`,
 				}
 				return nil
 			}
-			out, due, err := guard.RunIfDue(ctx, s.forge, s.ref, s.op.ObserveMode(), runLog(s.op), run)
+			// A forced run skips only the due check: it is still logged.
+			out, due, err := guard.Run(ctx, s.forge, s.ref, s.op.ObserveMode(), force, runLog(s.op), run)
 			if err != nil {
 				return err
 			}
