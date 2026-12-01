@@ -10,12 +10,19 @@ It needs two repository secrets: the forge token, and one of the two credentials
 | `ANTHROPIC_API_KEY` | An Anthropic API key. Used when both credentials are set. Can carry a spending limit and is not tied to a person; the choice for a team. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | A token for a Claude subscription, made with `claude setup-token`. Every run then counts against that person's usage limits, and a run that reaches the limit fails. Check that your plan allows this use. |
 
+## Public repositories: allow the event first
+
+From 2 December 2026 GitHub blocks `pull_request_target` in every public repository that has no Actions policy allowing it. Without one, the workflow does not run. In the repository's settings, under **Actions**, **Policies**, add a policy that allows the `pull_request_target` event, and scope it to the firehose workflow file. Private and internal repositories are not affected.
+
+## The workflow
+
 What matters in the workflow, if you write your own:
 
 - **Use `pull_request_target`, not `pull_request`.** The job holds both secrets. With `pull_request` the workflow file is taken from the pull request, and its author could change it to print them. With `pull_request_target` it is always the one on the default branch. For the same reason, never check out or build the pull request's code in the job: firehose fetches it itself and only the sandboxed steward runs it.
 - **Exit codes 10 and 20 are results.** Treat them as success, or a fix that was pushed and an escalation show up as a failed job.
 - **Firehose does not wait for itself.** It leaves the checks of its own workflow out when it reads CI. For that to work, the workflow must have exactly one job, and the token firehose uses must be able to read workflow runs.
-- **Keep firehose's run log between jobs.** One push can start several jobs: opening a pull request with the label on fires two events, and a fix by the steward fires another while the first is queued. Firehose does not run twice on a pull request it has already dealt with, but it knows from a log on the machine, and a runner starts empty. The workflow here restores `~/.local/state/firehose/runlog` from the Actions cache before the run and saves it afterwards. Without those two steps every event is a full run. A cache that was evicted costs one run.
+- **Keep firehose's run log between jobs.** One push can start several jobs: opening a pull request with the label on fires two events, and a fix by the steward fires another while the first is queued. Firehose does not run twice on a pull request it has already dealt with, but it knows from a log on the machine, and a runner starts empty. The workflow here restores `~/.local/state/firehose/runlog` from the Actions cache before the run and saves it afterwards. A `pull_request_target` job may only read the cache, so the job also declares `cache-mode: write`; without it the save is refused with a warning and nothing is kept. Without the two steps and that line every event is a full run. A cache that was evicted costs one run.
+- **Let the job cache nothing else.** With `cache-mode: write`, anything the job saves is restored by later jobs that hold the secrets. The run log is safe to share: the pull request's code runs only in the steward's sandbox, which cannot write outside its own run directory, and the worst a wrong log does is skip a run. A build cache is not: switch it off (`cache: false` on `actions/setup-go` here), so that what the job runs never comes from a cache.
 - **Re-run means run.** The workflow passes `--force` when the job is run again from the Actions page, so that button always starts an iteration.
 - Run it or a watcher on a repository, not both: they would start iterations on the same pull request at the same time.
 

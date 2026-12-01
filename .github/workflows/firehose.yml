@@ -23,6 +23,13 @@ jobs:
       (github.event.action != 'labeled' || github.event.label.name == 'firehose')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # A pull_request_target job may read the cache and not write it, unless
+    # it says so. This job writes one thing: firehose's log of finished runs
+    # (see the two cache steps). Nothing from the pull request can reach that
+    # directory: its code only runs in the steward's sandbox, which cannot
+    # write outside its own run directory. The Go build cache is switched off
+    # below, so that the firehose that is built here never comes from a cache.
+    cache-mode: write
     # One run per pull request at a time. A run in progress is never
     # cancelled: the push of a fix by the steward is itself an event, and
     # cancelling would stop that run before it has recorded its result. A
@@ -41,6 +48,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build firehose
         run: go build -o "$RUNNER_TEMP/firehose" ./cmd/firehose
       - name: Install Claude Code and the sandbox tools
