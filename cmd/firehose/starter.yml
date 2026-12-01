@@ -8,6 +8,9 @@
 #   enabled_when: '!labels.exists(l, l == "firehose:off")'
 enabled_when: 'labels.exists(l, l == "firehose")'
 
+# With the ceilings below, read the tiers by what they cause:
+#   critical  a person always decides
+#   high      firehose never merges it
 tiers: [low, medium, high, critical]
 
 classifier:
@@ -38,8 +41,16 @@ classifier:
 agents:
   default:
     runner: claude-code
+  # How much firehose does on its own is three numbers. Three mixes to start from:
+  #
+  #                  max_edit_rounds  max_approve_tier  max_merge_tier
+  #   conservative   1                low               ""  (never)
+  #   balanced       2                medium            low
+  #   aggressive     3                high              medium
+  #
+  # This file is the conservative one.
   steward:
-    max_edit_rounds: 3
+    max_edit_rounds: 1         # fix commits firehose may push per merge request
     paths:
       # allow: ['src/**', 'tests/**']   # omit to allow everything not denied
       deny: ['migrations/**', 'db/migrate/**']

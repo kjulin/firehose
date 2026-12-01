@@ -29,9 +29,34 @@ Check that you are in a git repository with a remote on GitLab or GitHub, and no
 
 ## 2. Write the policy
 
-Follow the `firehose-policy` skill, steps 1 to 4: learn the repository, agree the decisions with the user, write `.firehose.yml`, and test the rules with fixtures. If that skill is not available, run `firehose skill install` and read `firehose skill show firehose-policy`.
+A first policy needs two decisions from the user. Everything else has a default that works. The `firehose-policy` skill has the mechanics (rule syntax, fixtures, the policy reference); if it is not available, run `firehose skill install` and read `firehose skill show firehose-policy`.
 
-Done when `firehose config validate` and `firehose rules test` pass and the user agrees with the tiers.
+**Decision 1: the risk paths.** Read the repository first, as step 1 of `firehose-policy` describes, and propose two lists. Ask for them by what they cause, not by how risky they sound:
+
+- **Critical: a person always decides.** No bootstrap below lets firehose approve this tier. Typical: authentication and authorisation, payments, secrets, deployment and infrastructure, data deletion.
+- **High: firehose never merges it.** Only the aggressive bootstrap approves this tier, and none merges it. Typical: database migrations, public API contracts, very large changes.
+
+Show the user both lists with the paths you found and let them correct them: these are their risk decisions, not yours. Of the rest, everything that is not documentation or tests is `medium`, and documentation and tests are `low`. Changes to `.firehose.yml`, `.firehose/` and CI definitions are always top tier and need no rule.
+
+**Decision 2: the bootstrap.** How much firehose does on its own is three numbers. Offer these three mixes and let the user pick one:
+
+| Bootstrap | Fix rounds (`max_edit_rounds`) | Approves up to (`max_approve_tier`) | Merges up to (`max_merge_tier`) |
+|---|---|---|---|
+| Conservative | 1 | `low` | never (`""`) |
+| Balanced | 2 | `medium` | `low` |
+| Aggressive | 3 | `high` | `medium` |
+
+Recommend conservative. Say that moving to the next bootstrap later is a three-line change to the policy, which a person merges, and that the policy only sets the ceiling: firehose starts in observe mode and pushes, approves and merges nothing until the operator switches that off (step 6).
+
+**Defaults, stated and not asked.** Tell the user what they are, and change one only if they object:
+
+- Firehose acts on merge requests with the `firehose` label (`enabled_when`).
+- The author is mentioned when a person is needed.
+- The budget is 5 USD per agent call and 25 USD per run.
+
+Then follow `firehose-policy`, steps 3 and 4: write `.firehose.yml` with one rule per path area in the two lists and the three numbers of the bootstrap, and test the rules with fixtures. Have at least one fixture per critical and per high area.
+
+Done when `firehose config validate` and `firehose rules test` pass and the user agrees with the two lists and the bootstrap.
 
 ## 3. Open a merge request with the policy
 
@@ -57,7 +82,7 @@ What to expect, and say so up front, because this merge request is a showcase an
 - If the policy has an `enabled_when` the merge request does not match, the run says a real run would skip it, and continues because this is a dry run with `--policy`.
 - The reviewer reviews the policy file. The result is `ESCALATED`: a human has to approve this one.
 
-Go through the output with the user: classification, findings, the steward's move, the gate's verdict. The log directory is printed at the start of the run.
+Go through the output with the user: classification, findings, the approver's verdict, and the steward's move if it ran. The log directory is printed at the start of the run.
 
 If it fails with `no forge token`: firehose uses, in order, the token variable, a `gh` or `glab` login, and the HTTPS credential git has for the forge host. With SSH remotes and no CLI login there is nothing to reuse. Ask the user to create a token with read access to the repository and export it as `FIREHOSE_GITHUB_TOKEN` or `FIREHOSE_GITLAB_TOKEN` in their own shell. Do not ask them to paste it to you.
 
@@ -123,7 +148,7 @@ Either way:
 
 - **Do not run a watcher and a workflow on the same repository.** They would start iterations on the same merge request at the same time.
 - **Start in observe mode** and switch to `observe: false` when the team has seen enough runs.
-- **Raise the ceilings one tier at a time.** What firehose may approve and merge is `agents.approver` in `.firehose.yml`; changing it is a policy change, which a person merges.
+- **Move up one bootstrap at a time.** What firehose may fix, approve and merge is `agents.steward` and `agents.approver` in `.firehose.yml`; changing it is a policy change, which a person merges.
 
 ## After either path
 
