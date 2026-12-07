@@ -12,7 +12,26 @@ It needs two repository secrets: the forge token, and one of the two credentials
 
 ## Public repositories: allow the event first
 
-From 2 December 2026 GitHub blocks `pull_request_target` in every public repository that has no Actions policy allowing it. Without one, the workflow does not run. In the repository's settings, under **Actions**, **Policies**, add a policy that allows the `pull_request_target` event, and scope it to the firehose workflow file. Private and internal repositories are not affected.
+From 2 December 2026 GitHub blocks `pull_request_target` in every public repository that has no Actions policy allowing it. Without one, the workflow does not run. Private and internal repositories are not affected.
+
+In the repository's settings, under **Actions**, **Policies**, add a policy with these values:
+
+- **Enforcement:** active.
+- **Target:** only the firehose workflow file, `.github/workflows/firehose.yml`. A policy without a target applies to every workflow, and would block those started by any other event.
+- **Rule:** restrict events, with `pull_request_target` as the only allowed event.
+
+The same through the API, with a token that can administer the repository:
+
+```sh
+gh api -X POST repos/OWNER/REPO/actions/policies --input - <<'JSON'
+{
+  "name": "Allow pull_request_target for firehose",
+  "enforcement": "active",
+  "conditions": { "workflow_path": { "include": [".github/workflows/firehose.yml"], "exclude": [] } },
+  "rules": [ { "type": "restrict_action_events", "parameters": { "allowed_events": ["pull_request_target"] } } ]
+}
+JSON
+```
 
 ## The workflow
 
